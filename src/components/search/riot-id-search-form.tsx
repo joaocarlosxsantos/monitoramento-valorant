@@ -112,7 +112,7 @@ export function RiotIdSearchForm() {
             placeholder="TAG"
             maxLength={5}
             autoComplete="off"
-            className="h-12 w-24 bg-transparent pr-3.5 font-mono text-sm uppercase text-white placeholder:text-slate-500 outline-none"
+            className="h-12 w-20 sm:w-24 bg-transparent pr-3.5 font-mono text-sm uppercase text-white placeholder:text-slate-500 outline-none"
           />
         </div>
 

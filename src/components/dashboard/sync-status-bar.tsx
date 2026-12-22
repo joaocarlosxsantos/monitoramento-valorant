@@ -75,7 +75,7 @@ export function SyncStatusBar({
             disabled={disabled}
             onClick={onSync}
             className={cn(
-              'inline-flex h-10 cursor-pointer items-center justify-center gap-2 rounded-lg border px-4 text-sm font-semibold transition-all tabular-nums',
+              'inline-flex h-11 cursor-pointer items-center justify-center gap-2 rounded-lg border px-4 text-sm font-semibold transition-all tabular-nums',
               disabled
                 ? 'cursor-not-allowed border-white/10 bg-white/[0.04] text-slate-400'
                 : 'border-[#FF4655]/50 bg-[#FF4655] text-white shadow-md shadow-[#FF4655]/25 hover:bg-[#ff5a68]',

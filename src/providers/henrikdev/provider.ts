@@ -1,4 +1,5 @@
 import 'server-only';
+import { logEvent } from '@/lib/logger';
 import type {
   AccountProfile,
   MatchPlayerRecord,
@@ -94,22 +95,44 @@ export class HenrikDevProvider implements ValorantDataProvider {
     start?: number;
   }): Promise<MatchPlayerRecord[]> {
     const encodedPuuid = encodeURIComponent(input.puuid);
-    const params = new URLSearchParams();
-    if (input.mode && input.mode !== 'all') {
-      params.set('mode', input.mode);
-    }
-    params.set('size', String(Math.min(Math.max(input.size ?? 10, 1), 10)));
-    if (input.start !== undefined && input.start > 0) {
-      params.set('start', String(input.start));
-    }
+    const size = Math.max(input.size ?? 10, 1);
+    const records = new Map<string, MatchPlayerRecord>();
 
-    const raw = await henrikFetchJson(
-      `/valorant/v4/by-puuid/matches/${input.region}/${input.platform}/${encodedPuuid}?${params.toString()}`,
-    );
-    const parsed = HenrikMatchesV4ResponseSchema.safeParse(raw);
-    if (!parsed.success) {
-      throw new ProviderError('INVALID_RESPONSE', 'Resposta inválida de partidas da HenrikDev API.');
+    // A HenrikDev devolve no máximo 10 partidas por chamada: paginar com `start`.
+    for (let offset = 0; offset < size; offset += 10) {
+      const pageSize = Math.min(size - offset, 10);
+      const start = (input.start ?? 0) + offset;
+      const params = new URLSearchParams();
+      if (input.mode && input.mode !== 'all') {
+        params.set('mode', input.mode);
+      }
+      params.set('size', String(pageSize));
+      if (start > 0) {
+        params.set('start', String(start));
+      }
+
+      try {
+        const raw = await henrikFetchJson(
+          `/valorant/v4/by-puuid/matches/${input.region}/${input.platform}/${encodedPuuid}?${params.toString()}`,
+        );
+        const parsed = HenrikMatchesV4ResponseSchema.safeParse(raw);
+        if (!parsed.success) {
+          throw new ProviderError('INVALID_RESPONSE', 'Resposta inválida de partidas da HenrikDev API.');
+        }
+        for (const record of mapHenrikMatches(parsed.data, input.puuid, input.region, input.platform)) {
+          records.set(record.matchId, record);
+        }
+        if (parsed.data.data.length < pageSize) break;
+      } catch (error) {
+        if (offset === 0) throw error;
+        // Falha numa página seguinte (ex.: 429) não descarta o que já veio.
+        logEvent('warn', 'henrik_matches_partial_page', {
+          start,
+          code: error instanceof ProviderError ? error.code : 'UNKNOWN',
+        });
+        break;
+      }
     }
-    return mapHenrikMatches(parsed.data, input.puuid, input.region, input.platform);
+    return [...records.values()];
   }
 }

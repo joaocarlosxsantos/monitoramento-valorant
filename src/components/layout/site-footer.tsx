@@ -10,13 +10,13 @@ export function SiteFooter() {
             Valorant e todas as propriedades associadas são marcas registradas da Riot Games, Inc.
           </p>
           <div className="flex items-center gap-4 text-xs text-slate-400">
-            <Link href="/privacidade" className="transition-colors hover:text-white">
+            <Link href="/privacidade" className="inline-flex min-h-11 min-w-11 items-center transition-colors hover:text-white">
               Privacidade
             </Link>
-            <Link href="/termos" className="transition-colors hover:text-white">
+            <Link href="/termos" className="inline-flex min-h-11 min-w-11 items-center transition-colors hover:text-white">
               Termos de Uso
             </Link>
-            <Link href="/api/health" className="font-mono transition-colors hover:text-white">
+            <Link href="/api/health" className="inline-flex min-h-11 min-w-11 items-center font-mono transition-colors hover:text-white">
               Status
             </Link>
           </div>
