@@ -99,7 +99,7 @@ export function PlayerDashboardClient({
   useEffect(() => {
     if (!data) return;
     const { gameName, tagLine, region: canonical } = data.account;
-    document.title = `${gameName}#${tagLine} (${canonical.toUpperCase()}) — Resumo de Hoje`;
+    document.title = `${gameName}#${tagLine} (${canonical.toUpperCase()}) — Resumo de Hoje · ValPulse Valorant`;
   }, [data]);
 
   useEffect(() => {

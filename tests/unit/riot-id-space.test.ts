@@ -16,6 +16,7 @@ describe('Riot ID with a space: CAM Nagato#031', () => {
 
   it('parses the search input and keeps the leading zero in the tag', () => {
     expect(parseRiotIdInput('CAM Nagato#031')).toEqual({ name: 'CAM Nagato', tag: '031' });
+    expect(parseRiotIdInput('semtag')).toBeNull();
     expect(PlayerPathParamsSchema.parse({ region: 'br', name: 'CAM Nagato', tag: '031' })).toEqual({
       region: 'br',
       name: 'CAM Nagato',
