@@ -1,0 +1,186 @@
+'use client';
+
+import { useState } from 'react';
+import { KiboBadge, KiboCard } from '@/components/ui/kibo-primitives';
+import type { MatchHistoryItem } from '@/domain/types';
+import {
+  cn,
+  formatDecimal,
+  formatLocalDatePtBr,
+  formatPercent,
+  formatSignedRr,
+} from '@/lib/format';
+
+export function MatchHistoryTable({ matches }: { matches: MatchHistoryItem[] }) {
+  const [onlyToday, setOnlyToday] = useState(false);
+
+  const visible = onlyToday ? matches.filter((m) => m.isToday) : matches;
+
+  return (
+    <KiboCard className="overflow-hidden">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.07] px-4 py-3.5 sm:px-5">
+        <span className="text-xs font-bold uppercase tracking-widest text-slate-300">
+          Histórico Partida a Partida
+        </span>
+        <div className="inline-flex rounded-lg border border-white/[0.08] bg-[#0F141D] p-0.5 text-xs">
+          <button
+            type="button"
+            onClick={() => setOnlyToday(false)}
+            className={cn(
+              'cursor-pointer rounded-md px-2.5 py-1 font-medium transition-colors',
+              !onlyToday ? 'bg-white/10 text-white' : 'text-slate-400 hover:text-slate-200',
+            )}
+          >
+            Todas ({matches.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setOnlyToday(true)}
+            className={cn(
+              'cursor-pointer rounded-md px-2.5 py-1 font-medium transition-colors',
+              onlyToday ? 'bg-white/10 text-white' : 'text-slate-400 hover:text-slate-200',
+            )}
+          >
+            Somente Hoje ({matches.filter((m) => m.isToday).length})
+          </button>
+        </div>
+      </div>
+
+      {visible.length === 0 ? (
+        <div className="p-8 text-center text-sm text-slate-400">
+          Nenhuma partida encontrada para este filtro.
+        </div>
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[680px] border-collapse text-left text-sm">
+            <thead>
+              <tr className="border-b border-white/[0.06] bg-[#0F141D]/70 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                <th className="py-2.5 pr-3 pl-4">Partida</th>
+                <th className="px-3 py-2.5">Placar</th>
+                <th className="px-3 py-2.5">Delta RR</th>
+                <th className="px-3 py-2.5">K / D / A</th>
+                <th className="px-3 py-2.5 text-right">K/D</th>
+                <th className="px-3 py-2.5 text-right">ACS</th>
+                <th className="px-3 py-2.5 text-right">HS%</th>
+                <th className="px-3 py-2.5 text-right">ADR</th>
+                <th className="py-2.5 pr-4 pl-3 text-right">Data</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-white/[0.05]">
+              {visible.map((m) => {
+                const borderAccent = m.isRemake
+                  ? 'border-l-slate-500'
+                  : m.isDraw
+                    ? 'border-l-amber-400'
+                    : m.won
+                      ? 'border-l-emerald-500'
+                      : 'border-l-[#FF4655]';
+
+                return (
+                  <tr
+                    key={m.matchId}
+                    className={cn(
+                      'border-l-4 transition-colors hover:bg-white/[0.03]',
+                      borderAccent,
+                    )}
+                  >
+                    <td className="py-3 pr-3 pl-3.5">
+                      <div className="flex items-center gap-2.5">
+                        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-white/10 bg-[#181F2C] font-mono text-xs font-bold text-slate-200">
+                          {m.agentName.slice(0, 2).toUpperCase()}
+                        </div>
+                        <div>
+                          <div className="flex items-center gap-1.5 font-semibold text-white">
+                            <span>{m.mapName}</span>
+                            {m.isToday && (
+                              <KiboBadge variant="cyan" className="px-1.5 py-0 text-[10px]">
+                                HOJE
+                              </KiboBadge>
+                            )}
+                            {m.isRemake && (
+                              <KiboBadge variant="neutral" className="px-1.5 py-0 text-[10px]">
+                                Remake
+                              </KiboBadge>
+                            )}
+                          </div>
+                          <div className="text-xs text-slate-400">{m.agentName}</div>
+                        </div>
+                      </div>
+                    </td>
+
+                    <td className="px-3 py-3 font-mono font-bold tabular-nums">
+                      <span
+                        className={cn(
+                          m.isDraw
+                            ? 'text-amber-300'
+                            : m.won
+                              ? 'text-emerald-400'
+                              : 'text-[#FF4655]',
+                        )}
+                      >
+                        {m.scoreLine}
+                      </span>
+                    </td>
+
+                    <td className="px-3 py-3 font-mono tabular-nums">
+                      {m.rrDelta !== null ? (
+                        <span
+                          className={cn(
+                            'inline-flex rounded px-2 py-0.5 text-xs font-bold',
+                            m.rrDelta > 0
+                              ? 'bg-emerald-500/15 text-emerald-400'
+                              : m.rrDelta < 0
+                                ? 'bg-[#FF4655]/15 text-[#FF4655]'
+                                : 'bg-white/[0.06] text-slate-300',
+                          )}
+                        >
+                          {formatSignedRr(m.rrDelta)} RR
+                        </span>
+                      ) : (
+                        <span className="text-xs text-slate-500">—</span>
+                      )}
+                    </td>
+
+                    <td className="px-3 py-3 font-mono text-slate-200 tabular-nums">
+                      {m.kills} / <span className="text-slate-400">{m.deaths}</span> / {m.assists}
+                    </td>
+
+                    <td
+                      className={cn(
+                        'px-3 py-3 text-right font-mono font-semibold tabular-nums',
+                        m.kd !== null && m.kd >= 1.2
+                          ? 'text-emerald-400'
+                          : m.kd !== null && m.kd < 0.9
+                            ? 'text-[#FF7B86]'
+                            : 'text-slate-200',
+                      )}
+                    >
+                      {formatDecimal(m.kd, 2)}
+                    </td>
+
+                    <td className="px-3 py-3 text-right font-mono text-slate-200 tabular-nums">
+                      {formatDecimal(m.acs, 0)}
+                    </td>
+
+                    <td className="px-3 py-3 text-right font-mono text-slate-200 tabular-nums">
+                      {formatPercent(m.hsPct)}
+                    </td>
+
+                    <td className="px-3 py-3 text-right font-mono text-slate-200 tabular-nums">
+                      {formatDecimal(m.adr, 0)}
+                    </td>
+
+                    <td className="py-3 pr-4 pl-3 text-right font-mono text-xs text-slate-400 tabular-nums">
+                      <div>{formatLocalDatePtBr(m.localDate)}</div>
+                      <div className="text-[11px] text-slate-500">{m.localTimeLabel}</div>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </KiboCard>
+  );
+}

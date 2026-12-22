@@ -1,0 +1,65 @@
+import 'server-only';
+import { desc, eq } from 'drizzle-orm';
+import type { MmrEvent } from '@/domain/types';
+import { getDb } from '../index';
+import { mmrEvents } from '../schema';
+
+export async function upsertMmrEvents(
+  puuid: string,
+  events: MmrEvent[],
+  rawSource: string,
+): Promise<void> {
+  const db = getDb();
+  if (!db || events.length === 0) return;
+
+  await db
+    .insert(mmrEvents)
+    .values(
+      events.map((ev) => ({
+        puuid,
+        matchId: ev.matchId,
+        playedAt: new Date(ev.playedAt),
+        seasonId: ev.seasonId,
+        seasonShort: ev.seasonShort,
+        mapId: ev.mapId,
+        mapName: ev.mapName,
+        tierId: ev.tierId,
+        tierName: ev.tierName,
+        rrAfter: ev.rrAfter,
+        eloAfter: ev.eloAfter,
+        rrDelta: ev.rrDelta,
+        refundedRr: ev.refundedRr,
+        rawSource,
+      })),
+    )
+    .onConflictDoNothing({
+      target: [mmrEvents.puuid, mmrEvents.matchId],
+    });
+}
+
+export async function getRecentMmrEvents(puuid: string, limit = 30): Promise<MmrEvent[]> {
+  const db = getDb();
+  if (!db) return [];
+
+  const rows = await db
+    .select()
+    .from(mmrEvents)
+    .where(eq(mmrEvents.puuid, puuid))
+    .orderBy(desc(mmrEvents.playedAt))
+    .limit(limit);
+
+  return rows.map((row) => ({
+    matchId: row.matchId,
+    playedAt: row.playedAt.toISOString(),
+    seasonId: row.seasonId,
+    seasonShort: row.seasonShort,
+    mapId: row.mapId,
+    mapName: row.mapName,
+    tierId: row.tierId,
+    tierName: row.tierName,
+    rrAfter: row.rrAfter,
+    eloAfter: row.eloAfter,
+    rrDelta: row.rrDelta,
+    refundedRr: row.refundedRr,
+  }));
+}
