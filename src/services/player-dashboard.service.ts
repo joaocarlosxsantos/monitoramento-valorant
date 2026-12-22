@@ -503,6 +503,28 @@ export async function forceSyncPlayerDashboard(input: {
       };
     }
 
+    const memCached = memoryDashboardCache.get(cacheKey(input.region, input.name, input.tag));
+    if (memCached) {
+      return {
+        status: 'ok',
+        dto: assembleDashboardDto({
+          account: memCached.account,
+          mmr: memCached.mmr,
+          mmrEvents: memCached.mmrEvents,
+          matches: memCached.matches,
+          timezone: input.timezone,
+          limit: input.limit,
+          dataSource: 'cache-fallback',
+          syncStatus: 'stale',
+          lastSyncedAt: memCached.syncedAt,
+          lastManualSyncAt: null,
+          staleReason: 'API externa temporariamente limitada. Mantendo os últimos dados salvos.',
+          isDemoData: false,
+          demoReason: null,
+        }),
+      };
+    }
+
     throw mapProviderErrorToAppError(err);
   }
 }

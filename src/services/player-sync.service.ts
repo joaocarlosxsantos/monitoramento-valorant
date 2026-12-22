@@ -64,6 +64,13 @@ export function getNextManualSyncIso(
   return new Date(Date.now() + remaining * 1000).toISOString();
 }
 
+function isTransientProviderError(err: unknown): err is ProviderError {
+  return (
+    err instanceof ProviderError &&
+    (err.code === 'RATE_LIMITED' || err.code === 'UPSTREAM_UNAVAILABLE' || err.code === 'TIMEOUT')
+  );
+}
+
 export async function syncPlayerAccount(input: {
   provider: ValorantDataProvider;
   region: Region;
@@ -150,6 +157,15 @@ export async function syncPlayerAccount(input: {
       throw firstErr instanceof Error ? firstErr : new Error('All upstream requests failed');
     }
 
+    // MMR is critical: never replace a real rank with Unranked/0 RR because the call failed.
+    // Only NOT_FOUND means "no competitive data for this account".
+    if (
+      mmrRes.status === 'rejected' &&
+      !(mmrRes.reason instanceof ProviderError && mmrRes.reason.code === 'NOT_FOUND')
+    ) {
+      throw mmrRes.reason;
+    }
+
     const mmr: MmrSnapshot =
       mmrRes.status === 'fulfilled'
         ? mmrRes.value
@@ -170,7 +186,17 @@ export async function syncPlayerAccount(input: {
     const isPartial = rejected.length > 0;
 
     if (!input.isDemoData) {
-      await recordProviderSuccess(input.provider.name);
+      // A transient failure in history/matches must still count against the circuit breaker.
+      const transient = rejected.map((r) => r.reason).find(isTransientProviderError);
+      if (transient) {
+        await recordProviderFailure(
+          input.provider.name,
+          transient.statusCode ?? 503,
+          transient.retryAfterSec,
+        );
+      } else {
+        await recordProviderSuccess(input.provider.name);
+      }
 
       await upsertAccount({
         account,
@@ -199,13 +225,16 @@ export async function syncPlayerAccount(input: {
       const todayMatchIds = new Set(todaySummary.matches.map((m) => m.matchId));
       const todayMatches = matches.filter((m) => todayMatchIds.has(m.matchId));
 
-      await upsertDailySnapshot({
-        puuid: account.puuid,
-        summary: todaySummary,
-        todayMatches,
-        tierEndId: mmr.currentTierId,
-        rrEnd: mmr.currentRr,
-      }).catch(() => {});
+      // Partial data would overwrite a complete snapshot with lower totals.
+      if (!isPartial) {
+        await upsertDailySnapshot({
+          puuid: account.puuid,
+          summary: todaySummary,
+          todayMatches,
+          tierEndId: mmr.currentTierId,
+          rrEnd: mmr.currentRr,
+        }).catch(() => {});
+      }
     }
 
     if (input.isManualSync) {
@@ -226,11 +255,8 @@ export async function syncPlayerAccount(input: {
       isPartial,
     };
   } catch (err) {
-    if (err instanceof ProviderError) {
-      if (!input.isDemoData && (err.code === 'RATE_LIMITED' || err.code === 'UPSTREAM_UNAVAILABLE' || err.code === 'TIMEOUT')) {
-        await recordProviderFailure(input.provider.name, err.statusCode ?? 503, err.retryAfterSec);
-      }
-      throw err;
+    if (!input.isDemoData && isTransientProviderError(err)) {
+      await recordProviderFailure(input.provider.name, err.statusCode ?? 503, err.retryAfterSec);
     }
     throw err;
   } finally {
