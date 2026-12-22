@@ -58,7 +58,7 @@ export class HenrikDevProvider implements ValorantDataProvider {
   }): Promise<MmrSnapshot> {
     const encodedPuuid = encodeURIComponent(input.puuid);
     const raw = await henrikFetchJson(
-      `/valorant/v3/mmr/${input.region}/${input.platform}/by-puuid/${encodedPuuid}`,
+      `/valorant/v3/by-puuid/mmr/${input.region}/${input.platform}/${encodedPuuid}`,
     );
     const parsed = HenrikMmrV3ResponseSchema.safeParse(raw);
     if (!parsed.success) {
@@ -75,7 +75,7 @@ export class HenrikDevProvider implements ValorantDataProvider {
   }): Promise<MmrEvent[]> {
     const encodedPuuid = encodeURIComponent(input.puuid);
     const raw = await henrikFetchJson(
-      `/valorant/v2/mmr-history/${input.region}/${input.platform}/by-puuid/${encodedPuuid}`,
+      `/valorant/v2/by-puuid/mmr-history/${input.region}/${input.platform}/${encodedPuuid}`,
     );
     const parsed = HenrikMmrHistoryV2ResponseSchema.safeParse(raw);
     if (!parsed.success) {
@@ -98,13 +98,13 @@ export class HenrikDevProvider implements ValorantDataProvider {
     if (input.mode && input.mode !== 'all') {
       params.set('mode', input.mode);
     }
-    params.set('size', String(Math.min(Math.max(input.size ?? 20, 1), 20)));
+    params.set('size', String(Math.min(Math.max(input.size ?? 10, 1), 10)));
     if (input.start !== undefined && input.start > 0) {
       params.set('start', String(input.start));
     }
 
     const raw = await henrikFetchJson(
-      `/valorant/v4/matches/${input.region}/${input.platform}/by-puuid/${encodedPuuid}?${params.toString()}`,
+      `/valorant/v4/by-puuid/matches/${input.region}/${input.platform}/${encodedPuuid}?${params.toString()}`,
     );
     const parsed = HenrikMatchesV4ResponseSchema.safeParse(raw);
     if (!parsed.success) {
