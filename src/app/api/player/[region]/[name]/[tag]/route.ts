@@ -58,6 +58,7 @@ export async function GET(
       timezone: parsedQuery.data.tz,
       queue: parsedQuery.data.queue,
       limit: parsedQuery.data.limit,
+      clientIp: ip,
     });
 
     if (result.revalidate) {

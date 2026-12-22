@@ -11,15 +11,15 @@ interface MemoryBucket {
 
 const memoryBuckets = new Map<string, MemoryBucket>();
 
+// Vercel overwrites x-vercel-forwarded-for / x-real-ip. The left side of x-forwarded-for
+// is client-controlled, so only the last hop (appended by our proxy) is used.
 export function extractClientIp(headers: Headers): string {
-  const forwarded = headers.get('x-forwarded-for');
-  if (forwarded) {
-    const first = forwarded.split(',')[0]?.trim();
-    if (first) return first;
-  }
-  const realIp = headers.get('x-real-ip')?.trim();
-  if (realIp) return realIp;
-  return '127.0.0.1';
+  return (
+    headers.get('x-vercel-forwarded-for')?.split(',')[0]?.trim() ||
+    headers.get('x-real-ip')?.trim() ||
+    headers.get('x-forwarded-for')?.split(',').pop()?.trim() ||
+    '127.0.0.1'
+  );
 }
 
 export function hashIp(ip: string): string {
@@ -32,7 +32,7 @@ export function hashIp(ip: string): string {
 }
 
 export async function enforceRateLimit(input: {
-  scope: 'player-get' | 'player-sync';
+  scope: 'player-get' | 'player-sync' | 'player-cold-miss';
   ip: string;
   maxRequests: number;
   windowSeconds?: number;

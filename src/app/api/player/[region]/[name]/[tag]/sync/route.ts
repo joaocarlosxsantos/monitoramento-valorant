@@ -61,6 +61,7 @@ export async function POST(
       tag: parsedParams.data.tag,
       timezone: parsedBody.data.tz ?? 'America/Sao_Paulo',
       limit: parsedBody.data.limit ?? 20,
+      clientIp: ip,
     });
 
     if (result.status === 'already_syncing') {

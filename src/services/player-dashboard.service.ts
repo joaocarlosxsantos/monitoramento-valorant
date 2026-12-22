@@ -35,6 +35,7 @@ import {
   mapProviderErrorToAppError,
   syncPlayerAccount,
 } from './player-sync.service';
+import { enforceRateLimit } from './rate-limit.service';
 
 interface MemoryCacheEntry {
   account: AccountProfile;
@@ -45,6 +46,12 @@ interface MemoryCacheEntry {
 }
 
 const memoryDashboardCache = new Map<string, MemoryCacheEntry>();
+
+// Cold miss = live account with no DB or memory snapshot, so it must hit HenrikDev.
+async function enforceColdMissLimit(clientIp: string | undefined): Promise<void> {
+  if (!clientIp) return;
+  await enforceRateLimit({ scope: 'player-cold-miss', ip: clientIp, maxRequests: 10, windowSeconds: 60 });
+}
 
 function cacheKey(region: Region, name: string, tag: string): string {
   return `${region}:${normalizeRiotPart(name)}:${normalizeRiotPart(tag)}`;
@@ -153,6 +160,7 @@ export async function getPlayerDashboard(input: {
   timezone: string;
   queue: QueueFilter;
   limit: number;
+  clientIp?: string;
 }): Promise<DashboardResultWithRevalidate> {
   const selection = selectValorantProvider({
     region: input.region,
@@ -290,6 +298,8 @@ export async function getPlayerDashboard(input: {
   }
 
   // 4. Cold miss: blocking sync with fallback to stale memory cache on upstream failure
+  if (!memCached) await enforceColdMissLimit(input.clientIp);
+
   try {
     const synced = await syncPlayerAccount({
       provider: selection.provider,
@@ -383,6 +393,7 @@ export async function forceSyncPlayerDashboard(input: {
   tag: string;
   timezone: string;
   limit: number;
+  clientIp?: string;
 }): Promise<{ status: 'ok'; dto: PlayerDashboardResponse } | { status: 'already_syncing' }> {
   const selection = selectValorantProvider({
     region: input.region,
@@ -416,6 +427,10 @@ export async function forceSyncPlayerDashboard(input: {
       429,
       { retryAfterSec: remainingCooldown },
     );
+  }
+
+  if (!selection.isDemoData && !dbAccount && !memoryDashboardCache.has(cacheKey(input.region, input.name, input.tag))) {
+    await enforceColdMissLimit(input.clientIp);
   }
 
   try {
