@@ -14,7 +14,7 @@ export const REGION_LABELS: Record<Region, string> = {
 };
 
 export const RegionSchema = z.enum(REGIONS, {
-  errorMap: () => ({ message: 'Região inválida. Use: br, na, eu, ap, kr ou latam.' }),
+  error: 'Região inválida. Use: br, na, eu, ap, kr ou latam.',
 });
 
 export const PlatformSchema = z.enum(['pc', 'console']).default('pc');

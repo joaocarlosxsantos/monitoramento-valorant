@@ -17,7 +17,7 @@
   "dependencies": {
     "@neondatabase/serverless": "^1.0.0",
     "clsx": "^2.1.1",
-    "drizzle-orm": "^0.41.0",
+    "drizzle-orm": "^0.45.4",
     "framer-motion": "^12.6.0",
     "lucide-react": "^0.487.0",
     "next": "^15.3.0",
@@ -26,7 +26,7 @@
     "recharts": "^2.15.2",
     "server-only": "^0.0.1",
     "tailwind-merge": "^3.2.0",
-    "zod": "^3.24.2"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4.1.0",
@@ -39,5 +39,10 @@
     "tailwindcss": "^4.1.0",
     "typescript": "^5.8.3",
     "vitest": "^3.1.1"
+  },
+  "overrides": {
+    "next": {
+      "postcss": "^8.5.35"
+    }
   }
 }
