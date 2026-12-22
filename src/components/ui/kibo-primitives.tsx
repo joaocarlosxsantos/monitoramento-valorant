@@ -129,7 +129,7 @@ export function KiboTabs<T extends string>({
             aria-selected={active}
             onClick={() => onChange(tab.id)}
             className={cn(
-              'flex items-center gap-2 rounded-md px-3.5 py-2 text-sm font-medium transition-all cursor-pointer',
+              'flex min-h-11 items-center gap-2 rounded-md px-3.5 py-2 text-sm font-medium transition-all cursor-pointer',
               active
                 ? 'bg-[#FF4655] text-white shadow-sm shadow-[#FF4655]/30'
                 : 'text-slate-400 hover:bg-white/[0.05] hover:text-slate-100',

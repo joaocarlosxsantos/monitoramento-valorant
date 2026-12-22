@@ -133,7 +133,7 @@ export function RrEvolutionChart({ history }: { history: RrHistoryPoint[] }) {
               type="button"
               onClick={() => setRange(opt.id)}
               className={cn(
-                'cursor-pointer rounded-md px-3 py-1 text-xs font-semibold transition-colors',
+                'min-h-11 cursor-pointer rounded-md px-3 py-1 text-xs font-semibold transition-colors',
                 range === opt.id
                   ? 'bg-white/10 text-white'
                   : 'text-slate-400 hover:text-slate-200',

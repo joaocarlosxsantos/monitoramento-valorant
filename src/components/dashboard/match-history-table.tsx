@@ -27,7 +27,7 @@ export function MatchHistoryTable({ matches }: { matches: MatchHistoryItem[] }) 
             type="button"
             onClick={() => setOnlyToday(false)}
             className={cn(
-              'cursor-pointer rounded-md px-2.5 py-1 font-medium transition-colors',
+              'min-h-11 cursor-pointer rounded-md px-2.5 py-1 font-medium transition-colors',
               !onlyToday ? 'bg-white/10 text-white' : 'text-slate-400 hover:text-slate-200',
             )}
           >
@@ -37,7 +37,7 @@ export function MatchHistoryTable({ matches }: { matches: MatchHistoryItem[] }) 
             type="button"
             onClick={() => setOnlyToday(true)}
             className={cn(
-              'cursor-pointer rounded-md px-2.5 py-1 font-medium transition-colors',
+              'min-h-11 cursor-pointer rounded-md px-2.5 py-1 font-medium transition-colors',
               onlyToday ? 'bg-white/10 text-white' : 'text-slate-400 hover:text-slate-200',
             )}
           >
@@ -51,6 +51,8 @@ export function MatchHistoryTable({ matches }: { matches: MatchHistoryItem[] }) 
           Nenhuma partida encontrada para este filtro.
         </div>
       ) : (
+        <>
+          <p className="px-4 pt-2 text-right text-xs text-slate-400 md:hidden">Deslize a tabela para o lado →</p>
         <div className="overflow-x-auto">
           <table className="w-full min-w-[680px] border-collapse text-left text-sm">
             <thead>
@@ -108,7 +110,7 @@ export function MatchHistoryTable({ matches }: { matches: MatchHistoryItem[] }) 
                       </div>
                     </td>
 
-                    <td className="px-3 py-3 font-mono font-bold tabular-nums">
+                    <td className="whitespace-nowrap px-3 py-3 font-mono font-bold tabular-nums">
                       <span
                         className={cn(
                           m.isDraw
@@ -122,7 +124,7 @@ export function MatchHistoryTable({ matches }: { matches: MatchHistoryItem[] }) 
                       </span>
                     </td>
 
-                    <td className="px-3 py-3 font-mono tabular-nums">
+                    <td className="whitespace-nowrap px-3 py-3 font-mono tabular-nums">
                       {m.rrDelta !== null ? (
                         <span
                           className={cn(
@@ -180,6 +182,7 @@ export function MatchHistoryTable({ matches }: { matches: MatchHistoryItem[] }) 
             </tbody>
           </table>
         </div>
+        </>
       )}
     </KiboCard>
   );
