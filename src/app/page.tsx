@@ -1,5 +1,4 @@
 import { Activity, ShieldCheck, TrendingUp } from 'lucide-react';
-import { DemoAccountCard } from '@/components/search/demo-account-card';
 import { RecentAccountsList } from '@/components/search/recent-accounts-list';
 import { RiotIdSearchForm } from '@/components/search/riot-id-search-form';
 import { KiboBadge, KiboCard } from '@/components/ui/kibo-primitives';
@@ -29,9 +28,6 @@ export default function HomePage() {
 
       {/* Recent accounts from localStorage */}
       <RecentAccountsList />
-
-      {/* 1-click Demo CTA */}
-      <DemoAccountCard />
 
       {/* Value highlights */}
       <section className="grid grid-cols-1 gap-4 md:grid-cols-3">

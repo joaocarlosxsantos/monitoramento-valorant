@@ -3,6 +3,11 @@ import { GET } from '@/app/api/player/[region]/[name]/[tag]/route';
 import { parseRiotIdInput, PlayerPathParamsSchema, PlayerQuerySchema } from '@/domain/validators';
 import { HenrikDevProvider } from '@/providers/henrikdev/provider';
 
+vi.mock('@/providers/factory', async () => {
+  const { MockValorantProvider } = await import('@/providers/mock/provider');
+  return { selectValorantProvider: () => new MockValorantProvider() };
+});
+
 describe('Riot ID with a space: CAM Nagato#031', () => {
   afterEach(() => {
     vi.unstubAllEnvs();
@@ -11,6 +16,7 @@ describe('Riot ID with a space: CAM Nagato#031', () => {
 
   it('parses the search input and keeps the leading zero in the tag', () => {
     expect(parseRiotIdInput('CAM Nagato#031')).toEqual({ name: 'CAM Nagato', tag: '031' });
+    expect(parseRiotIdInput('semtag')).toBeNull();
     expect(PlayerPathParamsSchema.parse({ region: 'br', name: 'CAM Nagato', tag: '031' })).toEqual({
       region: 'br',
       name: 'CAM Nagato',

@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { checkDatabaseHealth } from '@/db';
-import { isHenrikConfigured, resolveProviderMode } from '@/lib/env';
+import { isHenrikConfigured } from '@/lib/env';
 import { getCircuitStatus } from '@/services/circuit-breaker.service';
 
 export const dynamic = 'force-dynamic';
@@ -12,7 +12,6 @@ export async function GET() {
   ]);
 
   const henrikConfigured = isHenrikConfigured();
-  const providerMode = resolveProviderMode();
 
   const healthy = dbStatus !== 'down';
 
@@ -21,7 +20,6 @@ export async function GET() {
       status: healthy ? 'ok' : 'degraded',
       db: dbStatus,
       henrikConfigured,
-      providerMode,
       circuitState: circuit.isOpen ? 'open' : 'closed',
       timestamp: new Date().toISOString(),
     },

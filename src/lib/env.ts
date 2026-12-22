@@ -5,7 +5,6 @@ import { logEvent } from './logger';
 const ServerEnvSchema = z.object({
   DATABASE_URL: z.string().trim().optional().default(''),
   HENRIK_API_KEY: z.string().trim().optional().default(''),
-  VALORANT_PROVIDER: z.enum(['auto', 'henrikdev', 'mock']).optional().default('auto'),
   RATE_LIMIT_SALT: z.string().trim().optional().default('dev-local-salt-change-in-prod'),
   SYNC_FRESH_TTL_SECONDS: z.coerce.number().int().min(30).max(3600).optional().default(240),
   SYNC_MANUAL_COOLDOWN_SECONDS: z.coerce.number().int().min(10).max(600).optional().default(90),
@@ -27,7 +26,6 @@ export function getServerEnv(): ServerEnv {
   const parsed = ServerEnvSchema.safeParse({
     DATABASE_URL: process.env.DATABASE_URL,
     HENRIK_API_KEY: process.env.HENRIK_API_KEY,
-    VALORANT_PROVIDER: process.env.VALORANT_PROVIDER,
     RATE_LIMIT_SALT: process.env.RATE_LIMIT_SALT,
     SYNC_FRESH_TTL_SECONDS: process.env.SYNC_FRESH_TTL_SECONDS,
     SYNC_MANUAL_COOLDOWN_SECONDS: process.env.SYNC_MANUAL_COOLDOWN_SECONDS,
@@ -41,7 +39,6 @@ export function getServerEnv(): ServerEnv {
     return {
       DATABASE_URL: '',
       HENRIK_API_KEY: '',
-      VALORANT_PROVIDER: 'auto',
       RATE_LIMIT_SALT: 'dev-local-salt-change-in-prod',
       SYNC_FRESH_TTL_SECONDS: 240,
       SYNC_MANUAL_COOLDOWN_SECONDS: 90,
@@ -49,11 +46,8 @@ export function getServerEnv(): ServerEnv {
     };
   }
 
-  if (!parsed.data.HENRIK_API_KEY && parsed.data.VALORANT_PROVIDER !== 'mock') {
-    warnOnce('env_missing_provider_key_demo_mode', {
-      requestedMode: parsed.data.VALORANT_PROVIDER,
-      activeMode: 'mock',
-    });
+  if (!parsed.data.HENRIK_API_KEY) {
+    warnOnce('env_missing_provider_key', { field: 'HENRIK_API_KEY' });
   }
 
   return parsed.data;
@@ -67,13 +61,4 @@ export function isDatabaseConfigured(): boolean {
 export function isHenrikConfigured(): boolean {
   const env = getServerEnv();
   return env.HENRIK_API_KEY.length > 0;
-}
-
-export function resolveProviderMode(): 'henrikdev' | 'mock' {
-  const env = getServerEnv();
-  if (env.VALORANT_PROVIDER === 'mock') return 'mock';
-  if (env.VALORANT_PROVIDER === 'henrikdev' && env.HENRIK_API_KEY.length > 0) {
-    return 'henrikdev';
-  }
-  return env.HENRIK_API_KEY.length > 0 ? 'henrikdev' : 'mock';
 }

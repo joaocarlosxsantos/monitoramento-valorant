@@ -1,12 +1,11 @@
 import 'server-only';
 import { and, desc, eq } from 'drizzle-orm';
-import type { AccountProfile, MmrSnapshot, Platform, Region } from '@/domain/types';
+import type { AccountProfile, MmrSnapshot, Platform } from '@/domain/types';
 import { normalizeRiotPart } from '@/domain/validators';
 import { getDb } from '../index';
 import { accounts, type AccountRow } from '../schema';
 
 export async function findAccountByLookup(input: {
-  region: Region;
   platform: Platform;
   name: string;
   tag: string;
@@ -19,7 +18,6 @@ export async function findAccountByLookup(input: {
     .from(accounts)
     .where(
       and(
-        eq(accounts.region, input.region),
         eq(accounts.platform, input.platform),
         eq(accounts.normalizedName, normalizeRiotPart(input.name)),
         eq(accounts.normalizedTag, normalizeRiotPart(input.tag)),

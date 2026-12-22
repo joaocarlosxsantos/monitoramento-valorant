@@ -24,9 +24,9 @@ describe('cold miss limit', () => {
 
   it('allows 10 cold misses per minute per IP; cached hits do not consume', async () => {
     const { MockValorantProvider } = await import('@/providers/mock/provider');
-    const provider = Object.assign(new MockValorantProvider(), { isDemoData: false });
+    const provider = new MockValorantProvider();
     vi.doMock('@/providers/factory', () => ({
-      selectValorantProvider: () => ({ provider, isDemoData: false, demoReason: null }),
+      selectValorantProvider: () => provider,
     }));
     const { getPlayerDashboard, forceSyncPlayerDashboard } = await import('@/services/player-dashboard.service');
     const get = (name: string, clientIp = '9.9.9.9') =>

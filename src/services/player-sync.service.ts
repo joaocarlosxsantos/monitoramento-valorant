@@ -8,7 +8,6 @@ import { upsertDailySnapshot } from '@/db/repositories/snapshots.repo';
 import { computeTodaySummary } from '@/domain/today-summary';
 import type {
   AccountProfile,
-  DashboardMeta,
   MatchPlayerRecord,
   MmrEvent,
   MmrSnapshot,
@@ -80,22 +79,18 @@ export async function syncPlayerAccount(input: {
   knownAccount?: AccountProfile | null;
   timezone: string;
   isManualSync?: boolean;
-  isDemoData: boolean;
-  demoReason: DashboardMeta['demoReason'];
 }): Promise<SyncExecutionResult> {
   const lockKey = input.knownAccount
     ? `sync:puuid:${input.knownAccount.puuid}`
-    : `sync:lookup:${input.region}:${normalizeRiotPart(input.name)}:${normalizeRiotPart(input.tag)}`;
+    : `sync:lookup:${normalizeRiotPart(input.name)}:${normalizeRiotPart(input.tag)}`;
 
-  if (!input.isDemoData) {
-    const circuit = await getCircuitStatus(input.provider.name);
-    if (circuit.isOpen) {
-      throw new ProviderError(
-        'RATE_LIMITED',
-        'Circuit breaker ativo para HenrikDev API.',
-        { statusCode: 429, retryAfterSec: circuit.retryAfterSec },
-      );
-    }
+  const circuit = await getCircuitStatus(input.provider.name);
+  if (circuit.isOpen) {
+    throw new ProviderError(
+      'RATE_LIMITED',
+      'Circuit breaker ativo para HenrikDev API.',
+      { statusCode: 429, retryAfterSec: circuit.retryAfterSec },
+    );
   }
 
   if (activeMemoryLocks.has(lockKey)) {
@@ -103,9 +98,7 @@ export async function syncPlayerAccount(input: {
   }
 
   const ownerToken = crypto.randomUUID();
-  const acquiredDb = input.isDemoData
-    ? true
-    : await acquireDbSyncLock(lockKey, ownerToken, 30).catch(() => true);
+  const acquiredDb = await acquireDbSyncLock(lockKey, ownerToken, 30).catch(() => true);
 
   if (!acquiredDb) {
     return { status: 'already_syncing' };
@@ -185,62 +178,60 @@ export async function syncPlayerAccount(input: {
     const syncedAt = new Date();
     const isPartial = rejected.length > 0;
 
-    if (!input.isDemoData) {
-      // A transient failure in history/matches must still count against the circuit breaker.
-      const transient = rejected.map((r) => r.reason).find(isTransientProviderError);
-      if (transient) {
-        await recordProviderFailure(
-          input.provider.name,
-          transient.statusCode ?? 503,
-          transient.retryAfterSec,
-        );
-      } else {
-        await recordProviderSuccess(input.provider.name);
-      }
+    // A transient failure in history/matches must still count against the circuit breaker.
+    const transient = rejected.map((r) => r.reason).find(isTransientProviderError);
+    if (transient) {
+      await recordProviderFailure(
+        input.provider.name,
+        transient.statusCode ?? 503,
+        transient.retryAfterSec,
+      );
+    } else {
+      await recordProviderSuccess(input.provider.name);
+    }
 
-      await upsertAccount({
-        account,
-        mmr: mmrRes.status === 'fulfilled' ? mmr : null,
-        syncedAt,
-        isManualSync: input.isManualSync,
-        status: isPartial ? 'partial' : 'ok',
-        errorCode: null,
-      }).catch((err) => {
-        logEvent('warn', 'db_upsert_account_failed', { reason: String(err) });
-      });
+    await upsertAccount({
+      account,
+      mmr: mmrRes.status === 'fulfilled' ? mmr : null,
+      syncedAt,
+      isManualSync: input.isManualSync,
+      status: isPartial ? 'partial' : 'ok',
+      errorCode: null,
+    }).catch((err) => {
+      logEvent('warn', 'db_upsert_account_failed', { reason: String(err) });
+    });
 
-      await Promise.all([
-        upsertMmrEvents(account.puuid, mmrEvents, input.provider.name).catch(() => {}),
-        upsertMatchesAndStats(matches).catch(() => {}),
-      ]);
+    await Promise.all([
+      upsertMmrEvents(account.puuid, mmrEvents, input.provider.name).catch(() => {}),
+      upsertMatchesAndStats(matches).catch(() => {}),
+    ]);
 
-      const todaySummary = computeTodaySummary({
-        mmrEvents,
-        matches,
-        currentElo: mmr.currentElo,
-        timezone: input.timezone,
-        now: syncedAt,
-      });
+    const todaySummary = computeTodaySummary({
+      mmrEvents,
+      matches,
+      currentElo: mmr.currentElo,
+      timezone: input.timezone,
+      now: syncedAt,
+    });
 
-      const todayMatchIds = new Set(todaySummary.matches.map((m) => m.matchId));
-      const todayMatches = matches.filter((m) => todayMatchIds.has(m.matchId));
+    const todayMatchIds = new Set(todaySummary.matches.map((m) => m.matchId));
+    const todayMatches = matches.filter((m) => todayMatchIds.has(m.matchId));
 
-      // Partial data would overwrite a complete snapshot with lower totals.
-      if (!isPartial) {
-        await upsertDailySnapshot({
-          puuid: account.puuid,
-          summary: todaySummary,
-          todayMatches,
-          tierEndId: mmr.currentTierId,
-          rrEnd: mmr.currentRr,
-        }).catch(() => {});
-      }
+    // Partial data would overwrite a complete snapshot with lower totals.
+    if (!isPartial) {
+      await upsertDailySnapshot({
+        puuid: account.puuid,
+        summary: todaySummary,
+        todayMatches,
+        tierEndId: mmr.currentTierId,
+        rrEnd: mmr.currentRr,
+      }).catch(() => {});
     }
 
     if (input.isManualSync) {
       manualSyncTimestamps.set(account.puuid, syncedAt.getTime());
       manualSyncTimestamps.set(
-        `${account.region}:${normalizeRiotPart(account.gameName)}:${normalizeRiotPart(account.tagLine)}`,
+        `${normalizeRiotPart(account.gameName)}:${normalizeRiotPart(account.tagLine)}`,
         syncedAt.getTime(),
       );
     }
@@ -255,15 +246,13 @@ export async function syncPlayerAccount(input: {
       isPartial,
     };
   } catch (err) {
-    if (!input.isDemoData && isTransientProviderError(err)) {
+    if (isTransientProviderError(err)) {
       await recordProviderFailure(input.provider.name, err.statusCode ?? 503, err.retryAfterSec);
     }
     throw err;
   } finally {
     activeMemoryLocks.delete(lockKey);
-    if (!input.isDemoData) {
-      await releaseDbSyncLock(lockKey, ownerToken).catch(() => {});
-    }
+    await releaseDbSyncLock(lockKey, ownerToken).catch(() => {});
   }
 }
 
@@ -288,7 +277,7 @@ export function mapProviderErrorToAppError(err: unknown): AppError {
       case 'UNAUTHORIZED':
         return new AppError(
           'UPSTREAM_UNAVAILABLE',
-          'Integração externa indisponível no momento (credencial inválida). Experimente o Modo Demo.',
+          'Integração externa indisponível no momento (credencial inválida).',
           503,
         );
       case 'TIMEOUT':

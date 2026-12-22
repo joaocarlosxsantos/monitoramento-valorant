@@ -17,11 +17,10 @@ export async function generateMetadata({
   const raw = await params;
   const name = safeDecode(raw.name);
   const tag = safeDecode(raw.tag);
-  const region = safeDecode(raw.region).toUpperCase();
 
   return {
-    title: `${name}#${tag} (${region}) — Resumo de Hoje`,
-    description: `Acompanhe o saldo de RR hoje, elo atual e estatísticas competitivas de ${name}#${tag} no Valorant (${region}).`,
+    title: `${name}#${tag} — Resumo de Hoje`,
+    description: `Acompanhe o saldo de RR hoje, elo atual e estatísticas competitivas de ${name}#${tag} no Valorant.`,
   };
 }
 

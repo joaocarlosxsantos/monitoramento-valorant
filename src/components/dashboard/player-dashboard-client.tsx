@@ -1,6 +1,6 @@
 'use client';
 
-import { AlertCircle, ArrowLeft, Play, RefreshCw } from 'lucide-react';
+import { AlertCircle, ArrowLeft, RefreshCw } from 'lucide-react';
 import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { saveRecentAccount } from '@/components/search/recent-storage';
@@ -9,7 +9,6 @@ import { StaggerContainer, StaggerItem } from '@/components/ui/motion-primitives
 import type { PlayerDashboardResponse } from '@/domain/types';
 import type { ApiErrorResponse } from '@/lib/errors';
 import { AgentsPerformanceTable } from './agents-performance-table';
-import { DemoDataBanner } from './demo-data-banner';
 import { MapsPerformanceGrid } from './maps-performance-grid';
 import { MatchHistoryTable } from './match-history-table';
 import { OverviewKpiGrid } from './overview-kpi-grid';
@@ -95,6 +94,13 @@ export function PlayerDashboardClient({
       setLoading(false);
     }
   }, [region, name, tag, applyCooldownFromMeta]);
+
+  // Server metadata has no region: only the loaded account knows the canonical one.
+  useEffect(() => {
+    if (!data) return;
+    const { gameName, tagLine, region: canonical } = data.account;
+    document.title = `${gameName}#${tagLine} (${canonical.toUpperCase()}) — Resumo de Hoje · ValPulse Valorant`;
+  }, [data]);
 
   useEffect(() => {
     fetchDashboard();
@@ -205,13 +211,6 @@ export function PlayerDashboardClient({
               Tentar novamente
             </button>
             <Link
-              href="/player/br/Demo/VAL"
-              className="inline-flex items-center gap-2 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-4 py-2.5 text-sm font-semibold text-emerald-300 hover:bg-emerald-500/25"
-            >
-              <Play className="h-4 w-4 fill-current" />
-              Abrir Conta Demo
-            </Link>
-            <Link
               href="/"
               className="inline-flex items-center gap-2 rounded-lg border border-white/10 bg-white/[0.04] px-4 py-2.5 text-sm font-semibold text-slate-200 hover:bg-white/[0.08]"
             >
@@ -226,10 +225,6 @@ export function PlayerDashboardClient({
 
   return (
     <StaggerContainer className="mx-auto max-w-6xl space-y-5 px-4 py-6 sm:px-6 sm:py-8">
-      <StaggerItem>
-        <DemoDataBanner meta={data.meta} />
-      </StaggerItem>
-
       <StaggerItem>
         <StaleDataBanner meta={data.meta} />
       </StaggerItem>

@@ -1,8 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
   isAllowedAssetUrl,
-  isReservedDemoAccount,
-  parseRiotIdInput,
   PlayerPathParamsSchema,
   PlayerQuerySchema,
 } from '@/domain/validators';
@@ -35,13 +33,6 @@ describe('domain/validators', () => {
     expect(PlayerQuerySchema.safeParse({ tz: 'America/Sao_Paulo' }).success).toBe(true);
   });
 
-  it('faz split automatico de Nome#TAG e identifica contas demo reservadas', () => {
-    expect(parseRiotIdInput('Aspas#BR1')).toEqual({ name: 'Aspas', tag: 'BR1' });
-    expect(parseRiotIdInput('semtag')).toBeNull();
-    expect(isReservedDemoAccount('br', 'Demo', 'VAL')).toBe(true);
-    expect(isReservedDemoAccount('BR', 'demoplayer', 'br1')).toBe(true);
-    expect(isReservedDemoAccount('br', 'Outro', 'BR1')).toBe(false);
-  });
 
   it('bloqueia URLs de imagem fora da allowlist media.valorant-api.com', () => {
     expect(
