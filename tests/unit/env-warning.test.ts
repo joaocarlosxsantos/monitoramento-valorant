@@ -21,21 +21,16 @@ describe('env warnings', () => {
   };
 
   it('warns once, without values, on invalid env', async () => {
-    await load({ VALORANT_PROVIDER: 'bogus-value', HENRIK_API_KEY: 'HDEV-secret', DATABASE_URL: 'postgres://u:pw@h/db' });
+    await load({ SYNC_FRESH_TTL_SECONDS: 'bogus-value', HENRIK_API_KEY: 'HDEV-secret', DATABASE_URL: 'postgres://u:pw@h/db' });
     expect(out).toHaveLength(1);
     expect(out[0]).toContain('env_invalid_using_defaults');
-    expect(out[0]).toContain('VALORANT_PROVIDER');
+    expect(out[0]).toContain('SYNC_FRESH_TTL_SECONDS');
     expect(out[0]).not.toMatch(/bogus-value|HDEV-secret|postgres:/);
   });
 
-  it('warns when the key is missing and mock was not requested', async () => {
-    await load({ VALORANT_PROVIDER: 'auto', HENRIK_API_KEY: '' });
+  it('warns when the key is missing', async () => {
+    await load({ HENRIK_API_KEY: '' });
     expect(out).toHaveLength(1);
-    expect(out[0]).toContain('env_missing_provider_key_demo_mode');
-  });
-
-  it('stays silent for explicit mock mode', async () => {
-    await load({ VALORANT_PROVIDER: 'mock', HENRIK_API_KEY: '' });
-    expect(out).toHaveLength(0);
+    expect(out[0]).toContain('env_missing_provider_key');
   });
 });

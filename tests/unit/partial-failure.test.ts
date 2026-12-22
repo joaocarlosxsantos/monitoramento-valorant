@@ -8,7 +8,7 @@ async function setup() {
   const { ProviderError } = await import('@/providers/types');
   const provider = new MockValorantProvider();
   vi.doMock('@/providers/factory', () => ({
-    selectValorantProvider: () => ({ provider, isDemoData: false, demoReason: null }),
+    selectValorantProvider: () => provider,
   }));
   const dashboard = await import('@/services/player-dashboard.service');
   const circuit = await import('@/services/circuit-breaker.service');

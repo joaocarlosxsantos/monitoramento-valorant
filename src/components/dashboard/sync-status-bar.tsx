@@ -45,7 +45,6 @@ export function SyncStatusBar({
                   Nv. {account.accountLevel}
                 </KiboBadge>
               )}
-              {meta.isDemoData && <KiboBadge variant="amber">DEMO</KiboBadge>}
             </div>
 
             <div className="flex flex-wrap items-center gap-3 text-xs text-slate-400">

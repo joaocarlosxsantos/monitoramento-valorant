@@ -28,7 +28,7 @@ export default function TermosPage() {
         <section className="space-y-1.5">
           <h2 className="text-base font-semibold text-white">2. Disponibilidade dos dados</h2>
           <p>
-            As estatísticas exibidas dependem de provedores de dados de terceiros e podem apresentar atrasos, indisponibilidade temporária ou dados em cache. No Modo Demo, os dados exibidos são ilustrativos e claramente sinalizados na interface.
+            As estatísticas exibidas dependem de provedores de dados de terceiros e podem apresentar atrasos, indisponibilidade temporária ou dados em cache.
           </p>
         </section>
 

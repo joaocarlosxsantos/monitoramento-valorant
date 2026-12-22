@@ -55,12 +55,17 @@ export function computeTodaySummary(input: ComputeTodaySummaryInput): TodaySumma
     }
   }
 
-  const rrNet = rrGained - rrLost;
-
   const firstEvent = todayEvents[0];
   const lastEvent = todayEvents[todayEvents.length - 1];
-  const eloStartOfDay = firstEvent ? firstEvent.eloAfter - firstEvent.rrDelta : currentElo;
+  // Gross deltas can miss elo changes (decay, penalties), so anchor on the last elo before today.
+  // Without one from the same season, fall back to the sum of today's deltas.
+  const beforeToday = mmrEvents
+    .filter((ev) => toLocalDateKey(ev.playedAt, timezone) < todayLocalDate)
+    .sort((a, b) => new Date(b.playedAt).getTime() - new Date(a.playedAt).getTime())[0];
+  const previous = firstEvent && beforeToday?.seasonId === firstEvent.seasonId ? beforeToday : undefined;
+  const eloStartOfDay = previous ? previous.eloAfter : firstEvent ? firstEvent.eloAfter - firstEvent.rrDelta : currentElo;
   const eloEndOfDay = lastEvent ? lastEvent.eloAfter : currentElo;
+  const rrNet = previous && lastEvent ? lastEvent.eloAfter - previous.eloAfter : rrGained - rrLost;
 
   // Check if there are MMR events today whose detailed match stats haven't arrived yet
   const partialStats = todayEvents.some((ev) => !matchById.has(ev.matchId));

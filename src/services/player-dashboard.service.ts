@@ -14,7 +14,6 @@ import { buildRankSummary } from '@/domain/ranks';
 import { computeTodaySummary } from '@/domain/today-summary';
 import type {
   AccountProfile,
-  DashboardMeta,
   DataSource,
   MatchPlayerRecord,
   MmrEvent,
@@ -53,8 +52,9 @@ async function enforceColdMissLimit(clientIp: string | undefined): Promise<void>
   await enforceRateLimit({ scope: 'player-cold-miss', ip: clientIp, maxRequests: 10, windowSeconds: 60 });
 }
 
-function cacheKey(region: Region, name: string, tag: string): string {
-  return `${region}:${normalizeRiotPart(name)}:${normalizeRiotPart(tag)}`;
+// No region: Riot ID is unique globally and the requested region may differ from the account's.
+function cacheKey(name: string, tag: string): string {
+  return `${normalizeRiotPart(name)}:${normalizeRiotPart(tag)}`;
 }
 
 function accountRowToProfile(row: AccountRow): AccountProfile {
@@ -95,8 +95,6 @@ function assembleDashboardDto(input: {
   lastSyncedAt: Date | null;
   lastManualSyncAt: Date | null;
   staleReason: string | null;
-  isDemoData: boolean;
-  demoReason: DashboardMeta['demoReason'];
   now?: Date;
 }): PlayerDashboardResponse {
   const now = input.now ?? new Date();
@@ -121,21 +119,15 @@ function assembleDashboardDto(input: {
   const maps = aggregateByMap(windowedMatches);
   const recentMatches = buildMatchHistoryItems(windowedMatches, input.mmrEvents, input.timezone, now);
 
-  const cooldownKey = input.isDemoData
-    ? cacheKey(input.account.region, input.account.gameName, input.account.tagLine)
-    : input.account.puuid;
-
   return {
     meta: {
       dataSource: input.dataSource,
       syncStatus: input.syncStatus,
       lastSyncedAt: input.lastSyncedAt ? input.lastSyncedAt.toISOString() : null,
-      nextManualSyncAt: getNextManualSyncIso(cooldownKey, input.lastManualSyncAt),
+      nextManualSyncAt: getNextManualSyncIso(input.account.puuid, input.lastManualSyncAt),
       timezone: input.timezone,
       canonicalRegion: input.account.region,
       staleReason: input.staleReason,
-      isDemoData: input.isDemoData,
-      demoReason: input.demoReason,
     },
     account: input.account,
     rank,
@@ -166,58 +158,13 @@ export async function getPlayerDashboard(input: {
   limit: number;
   clientIp?: string;
 }): Promise<DashboardResultWithRevalidate> {
-  const selection = selectValorantProvider({
-    region: input.region,
-    name: input.name,
-    tag: input.tag,
-  });
+  const provider = selectValorantProvider();
 
   const { SYNC_FRESH_TTL_SECONDS } = getServerEnv();
   const platform: Platform = 'pc';
 
-  // 1. Demo / Mock mode: fast deterministic response without DB dependency
-  if (selection.isDemoData) {
-    try {
-      const synced = await syncPlayerAccount({
-        provider: selection.provider,
-        region: input.region,
-        platform,
-        name: input.name,
-        tag: input.tag,
-        timezone: input.timezone,
-        isDemoData: true,
-        demoReason: selection.demoReason,
-      });
-
-      if (!synced.account || !synced.mmr) {
-        throw new AppError('INTERNAL_ERROR', 'Falha ao montar dados demo.', 500);
-      }
-
-      return {
-        dto: assembleDashboardDto({
-          account: synced.account,
-          mmr: synced.mmr,
-          mmrEvents: synced.mmrEvents ?? [],
-          matches: synced.matches ?? [],
-          timezone: input.timezone,
-          limit: input.limit,
-          dataSource: 'mock',
-          syncStatus: 'fresh',
-          lastSyncedAt: synced.syncedAt ?? new Date(),
-          lastManualSyncAt: null,
-          staleReason: null,
-          isDemoData: true,
-          demoReason: selection.demoReason,
-        }),
-      };
-    } catch (err) {
-      throw mapProviderErrorToAppError(err);
-    }
-  }
-
-  // 2. Live mode: check DB cache first (SWR)
+  // 1. Check DB cache first (SWR)
   const dbAccount = await findAccountByLookup({
-    region: input.region,
     platform,
     name: input.name,
     tag: input.tag,
@@ -251,8 +198,6 @@ export async function getPlayerDashboard(input: {
       lastSyncedAt: dbAccount.lastSyncedAt,
       lastManualSyncAt: dbAccount.lastManualSyncAt,
       staleReason: null,
-      isDemoData: false,
-      demoReason: null,
     });
 
     if (isFresh) {
@@ -263,7 +208,7 @@ export async function getPlayerDashboard(input: {
       dto,
       revalidate: async () => {
         await syncPlayerAccount({
-          provider: selection.provider,
+          provider,
           region: profile.region,
           platform,
           name: profile.gameName,
@@ -271,15 +216,13 @@ export async function getPlayerDashboard(input: {
           knownAccount: profile,
           timezone: input.timezone,
           isManualSync: false,
-          isDemoData: false,
-          demoReason: null,
         }).catch(() => {});
       },
     };
   }
 
-  // 3. Check in-memory cache (protects HenrikDev quota when DB is not configured)
-  const memKey = cacheKey(input.region, input.name, input.tag);
+  // 2. Check in-memory cache (protects HenrikDev quota when DB is not configured)
+  const memKey = cacheKey(input.name, input.tag);
   const memCached = memoryDashboardCache.get(memKey);
   if (memCached && Date.now() - memCached.syncedAt.getTime() < SYNC_FRESH_TTL_SECONDS * 1000) {
     return {
@@ -295,26 +238,22 @@ export async function getPlayerDashboard(input: {
         lastSyncedAt: memCached.syncedAt,
         lastManualSyncAt: null,
         staleReason: null,
-        isDemoData: false,
-        demoReason: null,
       }),
     };
   }
 
-  // 4. Cold miss: blocking sync with fallback to stale memory cache on upstream failure
+  // 3. Cold miss: blocking sync with fallback to stale memory cache on upstream failure
   if (!memCached) await enforceColdMissLimit(input.clientIp);
 
   try {
     const synced = await syncPlayerAccount({
-      provider: selection.provider,
+      provider,
       region: input.region,
       platform,
       name: input.name,
       tag: input.tag,
       timezone: input.timezone,
       isManualSync: false,
-      isDemoData: false,
-      demoReason: null,
     });
 
     if (synced.status === 'already_syncing' && memCached) {
@@ -331,8 +270,6 @@ export async function getPlayerDashboard(input: {
           lastSyncedAt: memCached.syncedAt,
           lastManualSyncAt: null,
           staleReason: null,
-          isDemoData: false,
-          demoReason: null,
         }),
       };
     }
@@ -363,8 +300,6 @@ export async function getPlayerDashboard(input: {
         lastSyncedAt: entry.syncedAt,
         lastManualSyncAt: null,
         staleReason: null,
-        isDemoData: false,
-        demoReason: null,
       }),
     };
   } catch (err) {
@@ -382,8 +317,6 @@ export async function getPlayerDashboard(input: {
           lastSyncedAt: memCached.syncedAt,
           lastManualSyncAt: null,
           staleReason: 'API externa temporariamente limitada. Exibindo últimos dados em cache.',
-          isDemoData: false,
-          demoReason: null,
         }),
       };
     }
@@ -399,25 +332,18 @@ export async function forceSyncPlayerDashboard(input: {
   limit: number;
   clientIp?: string;
 }): Promise<{ status: 'ok'; dto: PlayerDashboardResponse } | { status: 'already_syncing' }> {
-  const selection = selectValorantProvider({
-    region: input.region,
-    name: input.name,
-    tag: input.tag,
-  });
+  const provider = selectValorantProvider();
   const platform: Platform = 'pc';
 
-  const dbAccount = selection.isDemoData
-    ? null
-    : await findAccountByLookup({
-        region: input.region,
-        platform,
-        name: input.name,
-        tag: input.tag,
-      }).catch(() => null);
+  const dbAccount = await findAccountByLookup({
+    platform,
+    name: input.name,
+    tag: input.tag,
+  }).catch(() => null);
 
   const cooldownKey = dbAccount
     ? dbAccount.puuid
-    : cacheKey(input.region, input.name, input.tag);
+    : cacheKey(input.name, input.tag);
 
   const remainingCooldown = getManualSyncCooldownRemaining(
     cooldownKey,
@@ -433,13 +359,13 @@ export async function forceSyncPlayerDashboard(input: {
     );
   }
 
-  if (!selection.isDemoData && !dbAccount && !memoryDashboardCache.has(cacheKey(input.region, input.name, input.tag))) {
+  if (!dbAccount && !memoryDashboardCache.has(cacheKey(input.name, input.tag))) {
     await enforceColdMissLimit(input.clientIp);
   }
 
   try {
     const synced = await syncPlayerAccount({
-      provider: selection.provider,
+      provider,
       region: input.region,
       platform,
       name: input.name,
@@ -447,8 +373,6 @@ export async function forceSyncPlayerDashboard(input: {
       knownAccount: dbAccount ? accountRowToProfile(dbAccount) : null,
       timezone: input.timezone,
       isManualSync: true,
-      isDemoData: selection.isDemoData,
-      demoReason: selection.demoReason,
     });
 
     if (synced.status === 'already_syncing') {
@@ -460,15 +384,13 @@ export async function forceSyncPlayerDashboard(input: {
     }
 
     const syncedAt = synced.syncedAt ?? new Date();
-    if (!selection.isDemoData) {
-      memoryDashboardCache.set(cacheKey(input.region, input.name, input.tag), {
-        account: synced.account,
-        mmr: synced.mmr,
-        mmrEvents: synced.mmrEvents ?? [],
-        matches: synced.matches ?? [],
-        syncedAt,
-      });
-    }
+    memoryDashboardCache.set(cacheKey(input.name, input.tag), {
+      account: synced.account,
+      mmr: synced.mmr,
+      mmrEvents: synced.mmrEvents ?? [],
+      matches: synced.matches ?? [],
+      syncedAt,
+    });
 
     return {
       status: 'ok',
@@ -479,13 +401,11 @@ export async function forceSyncPlayerDashboard(input: {
         matches: synced.matches ?? [],
         timezone: input.timezone,
         limit: input.limit,
-        dataSource: selection.isDemoData ? 'mock' : 'synced',
+        dataSource: 'synced',
         syncStatus: 'fresh',
         lastSyncedAt: syncedAt,
         lastManualSyncAt: syncedAt,
         staleReason: null,
-        isDemoData: selection.isDemoData,
-        demoReason: selection.demoReason,
       }),
     };
   } catch (err) {
@@ -516,13 +436,11 @@ export async function forceSyncPlayerDashboard(input: {
           lastSyncedAt: dbAccount.lastSyncedAt,
           lastManualSyncAt: dbAccount.lastManualSyncAt,
           staleReason: 'API externa temporariamente limitada. Mantendo os últimos dados salvos.',
-          isDemoData: false,
-          demoReason: null,
         }),
       };
     }
 
-    const memCached = memoryDashboardCache.get(cacheKey(input.region, input.name, input.tag));
+    const memCached = memoryDashboardCache.get(cacheKey(input.name, input.tag));
     if (memCached) {
       return {
         status: 'ok',
@@ -538,8 +456,6 @@ export async function forceSyncPlayerDashboard(input: {
           lastSyncedAt: memCached.syncedAt,
           lastManualSyncAt: null,
           staleReason: 'API externa temporariamente limitada. Mantendo os últimos dados salvos.',
-          isDemoData: false,
-          demoReason: null,
         }),
       };
     }

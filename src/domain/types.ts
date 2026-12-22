@@ -3,7 +3,7 @@ export type Platform = 'pc' | 'console';
 export type QueueMode = 'competitive' | 'unrated' | 'swiftplay' | 'deathmatch' | 'all';
 export type QueueFilter = 'competitive' | 'all';
 
-export type DataSource = 'db' | 'synced' | 'cache-fallback' | 'mock';
+export type DataSource = 'db' | 'synced' | 'cache-fallback';
 export type SyncStatus = 'fresh' | 'stale' | 'syncing' | 'error';
 
 export interface AccountProfile {
@@ -203,8 +203,6 @@ export interface DashboardMeta {
   timezone: string;
   canonicalRegion: Region;
   staleReason: string | null;
-  isDemoData: boolean;
-  demoReason: 'reserved-demo-account' | 'missing-api-key' | 'mock-provider' | null;
 }
 
 export interface PlayerDashboardResponse {

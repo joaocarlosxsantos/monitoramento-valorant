@@ -1,4 +1,4 @@
-import { Crosshair, Play } from 'lucide-react';
+import { Crosshair } from 'lucide-react';
 import Link from 'next/link';
 
 export function SiteHeader() {
@@ -25,13 +25,6 @@ export function SiteHeader() {
             className="inline-flex min-h-11 items-center rounded-md px-2.5 py-1.5 text-xs font-medium text-slate-300 transition-colors hover:bg-white/[0.05] hover:text-white sm:text-sm"
           >
             Buscar conta
-          </Link>
-          <Link
-            href="/player/br/Demo/VAL"
-            className="inline-flex min-h-11 items-center gap-1.5 rounded-md border border-[#FF4655]/40 bg-[#FF4655]/15 px-3 py-1.5 text-xs font-semibold text-[#FF8A94] transition-colors hover:bg-[#FF4655]/25 hover:text-white sm:text-sm"
-          >
-            <Play className="h-3.5 w-3.5 fill-current" />
-            Conta Demo
           </Link>
         </nav>
       </div>

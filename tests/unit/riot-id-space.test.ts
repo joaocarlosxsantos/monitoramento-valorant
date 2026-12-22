@@ -3,6 +3,11 @@ import { GET } from '@/app/api/player/[region]/[name]/[tag]/route';
 import { parseRiotIdInput, PlayerPathParamsSchema, PlayerQuerySchema } from '@/domain/validators';
 import { HenrikDevProvider } from '@/providers/henrikdev/provider';
 
+vi.mock('@/providers/factory', async () => {
+  const { MockValorantProvider } = await import('@/providers/mock/provider');
+  return { selectValorantProvider: () => new MockValorantProvider() };
+});
+
 describe('Riot ID with a space: CAM Nagato#031', () => {
   afterEach(() => {
     vi.unstubAllEnvs();

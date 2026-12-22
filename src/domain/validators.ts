@@ -73,15 +73,6 @@ export function normalizeRiotPart(value: string): string {
   return value.trim().toLowerCase();
 }
 
-export function isReservedDemoAccount(region: string, name: string, tag: string): boolean {
-  const r = normalizeRiotPart(region);
-  const n = normalizeRiotPart(name);
-  const t = normalizeRiotPart(tag);
-  return (
-    (r === 'br' && n === 'demo' && t === 'val') ||
-    (r === 'br' && n === 'demoplayer' && t === 'br1')
-  );
-}
 
 export function parseRiotIdInput(raw: string): { name: string; tag: string } | null {
   const trimmed = raw.trim();
