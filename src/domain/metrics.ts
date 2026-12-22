@@ -5,12 +5,15 @@ function roundTo(value: number, decimals: number): number {
   return Math.round(value * factor) / factor;
 }
 
+/**
+ * Single remake rule, shared by the provider mapper and every read path.
+ * <=3 rounds (1-0 to 2-1) is always a remake. 4-5 rounds is a remake only without an RR change
+ * (or while the delta is still unknown), so a known delta overrides the flag set by the mapper.
+ */
 export function isRemakeMatch(match: Pick<MatchPlayerRecord, 'isRemake' | 'roundsPlayed'>, rrDelta?: number | null): boolean {
-  if (match.isRemake) return true;
-  if (match.roundsPlayed <= 4 && (rrDelta === undefined || rrDelta === null || rrDelta === 0)) {
-    return true;
-  }
-  return false;
+  if (match.roundsPlayed <= 3) return true;
+  if (match.roundsPlayed <= 5) return rrDelta === undefined || rrDelta === null || rrDelta === 0;
+  return match.isRemake;
 }
 
 export function computeSingleMatchMetrics(match: MatchPlayerRecord): {

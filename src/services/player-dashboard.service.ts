@@ -9,7 +9,7 @@ import {
   buildMatchHistoryItems,
   buildRrTimeline,
 } from '@/domain/aggregations';
-import { computeCombatMetrics, computeStreak } from '@/domain/metrics';
+import { computeCombatMetrics, computeStreak, isRemakeMatch } from '@/domain/metrics';
 import { buildRankSummary } from '@/domain/ranks';
 import { computeTodaySummary } from '@/domain/today-summary';
 import type {
@@ -109,7 +109,11 @@ function assembleDashboardDto(input: {
     now,
   });
 
-  const windowedMatches = input.matches.slice(0, input.limit);
+  // Stored remake flags predate the RR delta; reconcile so overview/agents/maps match "today".
+  const rrDeltaByMatchId = new Map(input.mmrEvents.map((ev) => [ev.matchId, ev.rrDelta]));
+  const windowedMatches = input.matches
+    .slice(0, input.limit)
+    .map((m) => ({ ...m, isRemake: isRemakeMatch(m, rrDeltaByMatchId.get(m.matchId)) }));
   const overviewCombat = computeCombatMetrics(windowedMatches);
   const overviewStreak = computeStreak(windowedMatches);
   const rrHistory = buildRrTimeline(input.mmrEvents, input.matches, input.timezone, now);

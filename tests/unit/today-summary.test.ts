@@ -196,4 +196,29 @@ describe('computeTodaySummary', () => {
     expect(summary.rrNet).toBe(18);
     expect(summary.matchesCount).toBe(1);
   });
+
+  const summarize = (match: Partial<MatchPlayerRecord>, rrDelta: number) =>
+    computeTodaySummary({
+      mmrEvents: [makeEvent({ rrDelta })],
+      matches: [makeMatch(match)],
+      currentElo: 1968,
+      timezone: 'America/Sao_Paulo',
+      now: new Date('2026-12-22T18:00:00.000Z'),
+    });
+
+  it.each([
+    ['remake 1-1', { roundsPlayed: 2, roundsWon: 1, roundsLost: 1, won: false, isDraw: true }, 0, 0, 0, 0, true],
+    ['remake 2-1 com penalidade', { roundsPlayed: 3, roundsWon: 2, roundsLost: 1 }, -3, 0, 0, 0, true],
+    ['5 rounds sem delta', { roundsPlayed: 5, roundsWon: 3, roundsLost: 2 }, 0, 0, 0, 0, true],
+    ['4 rounds com RR negativo', { roundsPlayed: 4, won: false, isRemake: true }, -18, 1, 1, 0, false],
+    ['empate 12-12', { roundsPlayed: 24, roundsWon: 12, roundsLost: 12, won: false, isDraw: true }, 0, 1, 0, 1, false],
+    ['partida normal 13-7', {}, 24, 1, 0, 0, false],
+  ])('%s', (_label, match, rrDelta, count, losses, draws, remake) => {
+    const summary = summarize(match, rrDelta);
+
+    expect(summary.matchesCount).toBe(count);
+    expect(summary.losses).toBe(losses);
+    expect(summary.draws).toBe(draws);
+    expect(summary.matches[0]?.isRemake).toBe(remake);
+  });
 });

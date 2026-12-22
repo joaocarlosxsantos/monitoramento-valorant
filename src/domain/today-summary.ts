@@ -68,9 +68,9 @@ export function computeTodaySummary(input: ComputeTodaySummaryInput): TodaySumma
   const combat = computeCombatMetrics(todayMatches);
   const streak = computeStreak(todayMatches);
 
-  // If MMR events exist today but detailed match stats are not yet synced, keep matchesCount accurate
+  // Events without match details still count as played; a known remake never does.
   const effectiveMatchesCount =
-    combat.matchesCount === 0 && todayEvents.length > 0 ? todayEvents.length : combat.matchesCount;
+    combat.matchesCount + todayEvents.filter((ev) => !matchById.has(ev.matchId)).length;
 
   const matchItems: MatchHistoryItem[] = todayMatches.map((m) => {
     const ev = eventByMatchId.get(m.matchId);
