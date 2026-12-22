@@ -1,0 +1,181 @@
+import { z } from 'zod';
+
+export const HenrikAccountResponseSchema = z.object({
+  status: z.number().optional(),
+  data: z.object({
+    puuid: z.string().min(1),
+    region: z.string().min(1),
+    account_level: z.number().int().nullable().optional(),
+    name: z.string().min(1),
+    tag: z.string().min(1),
+    card: z
+      .object({
+        small: z.string().nullable().optional(),
+        large: z.string().nullable().optional(),
+        wide: z.string().nullable().optional(),
+      })
+      .nullable()
+      .optional(),
+  }),
+});
+
+export const HenrikMmrV3ResponseSchema = z.object({
+  status: z.number().optional(),
+  data: z.object({
+    current: z
+      .object({
+        tier: z
+          .object({
+            id: z.number().int(),
+            name: z.string(),
+          })
+          .optional(),
+        rr: z.number().int().optional(),
+        last_change: z.number().int().optional(),
+        elo: z.number().int().optional(),
+      })
+      .nullable()
+      .optional(),
+    peak: z
+      .object({
+        season: z
+          .object({
+            id: z.string().optional(),
+            short: z.string().optional(),
+          })
+          .nullable()
+          .optional(),
+        tier: z
+          .object({
+            id: z.number().int(),
+            name: z.string(),
+          })
+          .nullable()
+          .optional(),
+      })
+      .nullable()
+      .optional(),
+  }),
+});
+
+const HenrikMmrHistoryItemSchema = z.object({
+  match_id: z.string().min(1),
+  tier: z.object({
+    id: z.number().int(),
+    name: z.string(),
+  }),
+  map: z
+    .object({
+      id: z.string().nullable().optional(),
+      name: z.string().nullable().optional(),
+    })
+    .nullable()
+    .optional(),
+  season: z
+    .object({
+      id: z.string().nullable().optional(),
+      short: z.string().nullable().optional(),
+    })
+    .nullable()
+    .optional(),
+  ranking_in_tier: z.number().int().optional(),
+  rr: z.number().int().optional(),
+  last_change: z.number().int().optional(),
+  mmr_change_to_last_game: z.number().int().optional(),
+  elo: z.number().int(),
+  refunded_rr: z.number().int().optional(),
+  date: z.string().optional(),
+  date_raw: z.number().optional(),
+});
+
+export const HenrikMmrHistoryV2ResponseSchema = z.object({
+  status: z.number().optional(),
+  data: z
+    .union([
+      z.array(HenrikMmrHistoryItemSchema),
+      z.object({
+        history: z.array(HenrikMmrHistoryItemSchema),
+      }),
+    ]),
+});
+
+const HenrikMatchPlayerV4Schema = z.object({
+  puuid: z.string().min(1),
+  team_id: z.string().min(1),
+  agent: z
+    .object({
+      id: z.string().nullable().optional(),
+      name: z.string().min(1),
+    })
+    .optional(),
+  character: z.string().optional(),
+  tier: z
+    .object({
+      id: z.number().int(),
+      name: z.string().optional(),
+    })
+    .nullable()
+    .optional(),
+  stats: z.object({
+    score: z.number().int().default(0),
+    kills: z.number().int().default(0),
+    deaths: z.number().int().default(0),
+    assists: z.number().int().default(0),
+    headshots: z.number().int().default(0),
+    bodyshots: z.number().int().default(0),
+    legshots: z.number().int().default(0),
+    damage: z
+      .object({
+        dealt: z.number().int().default(0),
+        received: z.number().int().default(0),
+      })
+      .optional(),
+  }),
+});
+
+const HenrikMatchTeamV4Schema = z.object({
+  team_id: z.string(),
+  rounds: z.object({
+    won: z.number().int(),
+    lost: z.number().int(),
+  }),
+  won: z.boolean(),
+});
+
+const HenrikMatchItemV4Schema = z.object({
+  metadata: z.object({
+    match_id: z.string().min(1),
+    map: z.object({
+      id: z.string().nullable().optional(),
+      name: z.string().min(1),
+    }),
+    game_length_in_ms: z.number().int().default(0),
+    started_at: z.string().min(1),
+    is_completed: z.boolean().optional().default(true),
+    queue: z.object({
+      id: z.string().min(1),
+      name: z.string().nullable().optional(),
+    }),
+    season: z
+      .object({
+        id: z.string().nullable().optional(),
+        short: z.string().nullable().optional(),
+      })
+      .nullable()
+      .optional(),
+    platform: z.string().optional(),
+    region: z.string().optional(),
+  }),
+  players: z.array(HenrikMatchPlayerV4Schema),
+  teams: z.array(HenrikMatchTeamV4Schema).optional().default([]),
+});
+
+export const HenrikMatchesV4ResponseSchema = z.object({
+  status: z.number().optional(),
+  data: z.array(HenrikMatchItemV4Schema),
+});
+
+export type HenrikAccountPayload = z.infer<typeof HenrikAccountResponseSchema>;
+export type HenrikMmrV3Payload = z.infer<typeof HenrikMmrV3ResponseSchema>;
+export type HenrikMmrHistoryV2Payload = z.infer<typeof HenrikMmrHistoryV2ResponseSchema>;
+export type HenrikMatchesV4Payload = z.infer<typeof HenrikMatchesV4ResponseSchema>;

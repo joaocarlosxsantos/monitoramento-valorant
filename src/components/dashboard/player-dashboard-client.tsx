@@ -1,0 +1,300 @@
+'use client';
+
+import { AlertCircle, ArrowLeft, Play, RefreshCw } from 'lucide-react';
+import Link from 'next/link';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { saveRecentAccount } from '@/components/search/recent-storage';
+import { KiboCard, KiboSkeleton, KiboTabs } from '@/components/ui/kibo-primitives';
+import { StaggerContainer, StaggerItem } from '@/components/ui/motion-primitives';
+import type { PlayerDashboardResponse } from '@/domain/types';
+import type { ApiErrorResponse } from '@/lib/errors';
+import { AgentsPerformanceTable } from './agents-performance-table';
+import { DemoDataBanner } from './demo-data-banner';
+import { MapsPerformanceGrid } from './maps-performance-grid';
+import { MatchHistoryTable } from './match-history-table';
+import { OverviewKpiGrid } from './overview-kpi-grid';
+import { RankProgressCard } from './rank-progress-card';
+import { RrEvolutionChart } from './rr-evolution-chart';
+import { StaleDataBanner } from './stale-data-banner';
+import { SyncStatusBar } from './sync-status-bar';
+import { TodaySummaryHero } from './today-summary-hero';
+
+type TabId = 'matches' | 'agents' | 'maps';
+
+export function PlayerDashboardClient({
+  region,
+  name,
+  tag,
+}: {
+  region: string;
+  name: string;
+  tag: string;
+}) {
+  const [data, setData] = useState<PlayerDashboardResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<{ code: string; message: string; retryAfterSec?: number } | null>(null);
+  const [syncMessage, setSyncMessage] = useState<string | null>(null);
+  const [isSyncing, setIsSyncing] = useState(false);
+  const [cooldownSec, setCooldownSec] = useState(0);
+  const [activeTab, setActiveTab] = useState<TabId>('matches');
+  const tabsRef = useRef<HTMLDivElement | null>(null);
+
+  const getClientTimezone = () => {
+    try {
+      return Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/Sao_Paulo';
+    } catch {
+      return 'America/Sao_Paulo';
+    }
+  };
+
+  const applyCooldownFromMeta = useCallback((nextManualSyncAt: string | null) => {
+    if (!nextManualSyncAt) return;
+    const diff = Math.ceil((new Date(nextManualSyncAt).getTime() - Date.now()) / 1000);
+    if (diff > 0) setCooldownSec(diff);
+  }, []);
+
+  const fetchDashboard = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    const tz = getClientTimezone();
+
+    try {
+      const url = `/api/player/${encodeURIComponent(region)}/${encodeURIComponent(name)}/${encodeURIComponent(tag)}?tz=${encodeURIComponent(tz)}`;
+      const res = await fetch(url, { cache: 'no-store' });
+      const json = await res.json();
+
+      if (!res.ok) {
+        const apiErr = json as ApiErrorResponse;
+        setError({
+          code: apiErr.error?.code ?? 'INTERNAL_ERROR',
+          message: apiErr.error?.message ?? 'Não foi possível carregar os dados desta conta.',
+          retryAfterSec: apiErr.error?.retryAfterSec,
+        });
+        setData(null);
+        return;
+      }
+
+      const dto = json as PlayerDashboardResponse;
+      setData(dto);
+      applyCooldownFromMeta(dto.meta.nextManualSyncAt);
+
+      saveRecentAccount({
+        region: dto.account.region,
+        name: dto.account.gameName,
+        tag: dto.account.tagLine,
+        lastTierName: dto.rank.currentTierName,
+        lastRr: dto.rank.currentRr,
+        viewedAt: new Date().toISOString(),
+      });
+    } catch {
+      setError({
+        code: 'UPSTREAM_UNAVAILABLE',
+        message: 'Falha de conexão com o servidor. Verifique sua internet e tente novamente.',
+      });
+    } finally {
+      setLoading(false);
+    }
+  }, [region, name, tag, applyCooldownFromMeta]);
+
+  useEffect(() => {
+    fetchDashboard();
+  }, [fetchDashboard]);
+
+  useEffect(() => {
+    if (cooldownSec <= 0) return;
+    const timer = setInterval(() => {
+      setCooldownSec((prev) => (prev > 1 ? prev - 1 : 0));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [cooldownSec]);
+
+  async function handleManualSync() {
+    if (isSyncing || cooldownSec > 0) return;
+    setIsSyncing(true);
+    setSyncMessage(null);
+    const tz = getClientTimezone();
+
+    try {
+      const url = `/api/player/${encodeURIComponent(region)}/${encodeURIComponent(name)}/${encodeURIComponent(tag)}/sync`;
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ tz }),
+      });
+      const json = await res.json();
+
+      if (res.status === 429) {
+        const apiErr = json as ApiErrorResponse;
+        if (apiErr.error?.retryAfterSec) {
+          setCooldownSec(apiErr.error.retryAfterSec);
+        }
+        setSyncMessage(apiErr.error?.message ?? 'Aguarde antes de atualizar novamente.');
+        return;
+      }
+
+      if (res.status === 202) {
+        setSyncMessage('Sincronização já está em andamento. Aguarde alguns segundos.');
+        return;
+      }
+
+      if (!res.ok) {
+        const apiErr = json as ApiErrorResponse;
+        setSyncMessage(apiErr.error?.message ?? 'Não foi possível atualizar agora.');
+        return;
+      }
+
+      const dto = json as PlayerDashboardResponse;
+      setData(dto);
+      applyCooldownFromMeta(dto.meta.nextManualSyncAt);
+      setSyncMessage('Dados atualizados com sucesso.');
+    } catch {
+      setSyncMessage('Erro de rede ao sincronizar. Mantendo dados atuais.');
+    } finally {
+      setIsSyncing(false);
+    }
+  }
+
+  function handleJumpToHistory() {
+    setActiveTab('matches');
+    tabsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  if (loading) {
+    return (
+      <div className="mx-auto max-w-6xl space-y-5 px-4 py-8 sm:px-6">
+        <KiboSkeleton className="h-24 w-full" />
+        <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+          <KiboSkeleton className="h-80 lg:col-span-8" />
+          <KiboSkeleton className="h-80 lg:col-span-4" />
+        </div>
+        <KiboSkeleton className="h-72 w-full" />
+        <KiboSkeleton className="h-96 w-full" />
+      </div>
+    );
+  }
+
+  if (error || !data) {
+    return (
+      <div className="mx-auto max-w-2xl px-4 py-16 sm:px-6">
+        <KiboCard className="space-y-5 p-6 text-center sm:p-8">
+          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-[#FF4655]/15 text-[#FF4655]">
+            <AlertCircle className="h-6 w-6" />
+          </div>
+          <div className="space-y-1.5">
+            <h1 className="text-xl font-bold text-white">
+              {error?.code === 'PLAYER_NOT_FOUND'
+                ? 'Conta não encontrada'
+                : 'Não foi possível carregar o perfil'}
+            </h1>
+            <p className="text-sm text-slate-400">
+              {error?.message ?? 'Verifique o Nome#TAG e a região e tente novamente.'}
+            </p>
+            {error?.retryAfterSec && (
+              <p className="font-mono text-xs text-amber-300">
+                Tempo estimado de espera: {error.retryAfterSec}s
+              </p>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center justify-center gap-3">
+            <button
+              type="button"
+              onClick={fetchDashboard}
+              className="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-[#FF4655] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#ff5a68]"
+            >
+              <RefreshCw className="h-4 w-4" />
+              Tentar novamente
+            </button>
+            <Link
+              href="/player/br/Demo/VAL"
+              className="inline-flex items-center gap-2 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-4 py-2.5 text-sm font-semibold text-emerald-300 hover:bg-emerald-500/25"
+            >
+              <Play className="h-4 w-4 fill-current" />
+              Abrir Conta Demo
+            </Link>
+            <Link
+              href="/"
+              className="inline-flex items-center gap-2 rounded-lg border border-white/10 bg-white/[0.04] px-4 py-2.5 text-sm font-semibold text-slate-200 hover:bg-white/[0.08]"
+            >
+              <ArrowLeft className="h-4 w-4" />
+              Voltar à busca
+            </Link>
+          </div>
+        </KiboCard>
+      </div>
+    );
+  }
+
+  return (
+    <StaggerContainer className="mx-auto max-w-6xl space-y-5 px-4 py-6 sm:px-6 sm:py-8">
+      <StaggerItem>
+        <DemoDataBanner meta={data.meta} />
+      </StaggerItem>
+
+      <StaggerItem>
+        <StaleDataBanner meta={data.meta} />
+      </StaggerItem>
+
+      <StaggerItem>
+        <SyncStatusBar
+          account={data.account}
+          rank={data.rank}
+          meta={data.meta}
+          isSyncing={isSyncing}
+          cooldownSec={cooldownSec}
+          onSync={handleManualSync}
+        />
+        {syncMessage && (
+          <p className="mt-2 px-1 text-xs text-slate-300" role="status">
+            {syncMessage}
+          </p>
+        )}
+      </StaggerItem>
+
+      {/* Main Hero: Today Summary + Rank Progress */}
+      <StaggerItem>
+        <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+          <div className="lg:col-span-8">
+            <TodaySummaryHero
+              today={data.todaySummary}
+              overview={data.overview}
+              onSync={handleManualSync}
+              onJumpToHistory={handleJumpToHistory}
+            />
+          </div>
+          <div className="lg:col-span-4">
+            <RankProgressCard rank={data.rank} today={data.todaySummary} />
+          </div>
+        </div>
+      </StaggerItem>
+
+      {/* Tracker.gg Overview KPIs */}
+      <StaggerItem>
+        <OverviewKpiGrid overview={data.overview} rank={data.rank} />
+      </StaggerItem>
+
+      {/* EvilCharts RR Evolution */}
+      <StaggerItem>
+        <RrEvolutionChart history={data.rrHistory} />
+      </StaggerItem>
+
+      {/* Tracker.gg Tabs: Matches / Agents / Maps */}
+      <StaggerItem>
+        <div ref={tabsRef} className="space-y-4 pt-1">
+          <KiboTabs<TabId>
+            activeTab={activeTab}
+            onChange={setActiveTab}
+            tabs={[
+              { id: 'matches', label: 'Histórico de Partidas', count: data.recentMatches.length },
+              { id: 'agents', label: 'Agentes', count: data.agents.length },
+              { id: 'maps', label: 'Mapas', count: data.maps.length },
+            ]}
+          />
+
+          {activeTab === 'matches' && <MatchHistoryTable matches={data.recentMatches} />}
+          {activeTab === 'agents' && <AgentsPerformanceTable agents={data.agents} />}
+          {activeTab === 'maps' && <MapsPerformanceGrid maps={data.maps} />}
+        </div>
+      </StaggerItem>
+    </StaggerContainer>
+  );
+}
