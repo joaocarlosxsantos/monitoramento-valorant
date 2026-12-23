@@ -37,6 +37,24 @@ export async function findAccountByPuuid(puuid: string): Promise<AccountRow | nu
   return rows[0] ?? null;
 }
 
+export async function touchAccountManualSyncAt(
+  puuid: string,
+  attemptedAt: Date,
+  errorCode: string | null = null,
+): Promise<void> {
+  const db = getDb();
+  if (!db) return;
+
+  await db
+    .update(accounts)
+    .set({
+      lastManualSyncAt: attemptedAt,
+      lastSyncError: errorCode,
+      updatedAt: attemptedAt,
+    })
+    .where(eq(accounts.puuid, puuid));
+}
+
 export async function upsertAccount(input: {
   account: AccountProfile;
   mmr: MmrSnapshot | null;

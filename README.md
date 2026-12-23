@@ -10,7 +10,7 @@ Aplicação web pública para acompanhar o **Resumo de Hoje** (saldo de RR ganho
 - **Gráfico de Evolução de RR/Elo:** gráfico interativo com recorte (`Hoje`, `Últimas 15`, `Todas`) e tooltip detalhado por partida.
 - **Estatísticas Tracker.gg:** abas de Histórico Partida a Partida (com filtro `Somente Hoje`), Agentes (ordenável) e Mapas.
 - **Melhores Duos, Trios e Squads:** agregação das partidas competitivas jogadas em grupo (até 200 partidas salvas com `party_members` em `match_player_stats`), separando duos, trios e squads (4+) com destaque de amostra pequena.
-- **Proteção de Cota & Resiliência:** cache SWR (TTL 4 min), cooldown manual de 90s, coalescing/lock, circuit breaker, fallback para cache em `429`/`5xx` e rate limit por hash SHA-256 do IP.
+- **Proteção de Cota & Resiliência:** sync automático apenas na primeira entrada da sessão (F5 não revalida), cache SWR (TTL 4 min), cooldown manual de 60s no servidor (inclusive após falha), coalescing/lock, circuit breaker, fallback para cache em `429`/`5xx` e rate limit por hash SHA-256 do IP.
 
 ## Stack
 

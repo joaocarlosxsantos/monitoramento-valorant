@@ -44,6 +44,7 @@ export async function GET(
       tz: url.searchParams.get('tz') ?? undefined,
       queue: url.searchParams.get('queue') ?? undefined,
       limit: url.searchParams.get('limit') ?? undefined,
+      entry: url.searchParams.get('entry') ?? undefined,
     });
 
     if (!parsedQuery.success) {
@@ -59,6 +60,7 @@ export async function GET(
       queue: parsedQuery.data.queue,
       limit: parsedQuery.data.limit,
       clientIp: ip,
+      allowRevalidate: parsedQuery.data.entry === '1',
     });
 
     if (result.revalidate) {

@@ -16,6 +16,11 @@ import { PartyStatsSection } from './party-stats-section';
 import { RankProgressCard } from './rank-progress-card';
 import { RrDailyTimelineCard } from './rr-daily-timeline';
 import { RrEvolutionChart } from './rr-evolution-chart';
+import {
+  buildSessionEntryKey,
+  hasSessionEntered,
+  markSessionEntered,
+} from './session-entry';
 import { StaleDataBanner } from './stale-data-banner';
 import { SyncStatusBar } from './sync-status-bar';
 import { TodaySummaryHero } from './today-summary-hero';
@@ -49,20 +54,31 @@ export function PlayerDashboardClient({
   };
 
   const applyCooldownFromMeta = useCallback((nextManualSyncAt: string | null) => {
-    if (!nextManualSyncAt) return;
+    if (!nextManualSyncAt) {
+      setCooldownSec(0);
+      return;
+    }
     const diff = Math.ceil((new Date(nextManualSyncAt).getTime() - Date.now()) / 1000);
-    if (diff > 0) setCooldownSec(diff);
+    setCooldownSec(diff > 0 ? diff : 0);
   }, []);
 
-  const fetchDashboard = useCallback(async () => {
+  const fetchDashboard = useCallback(async (signal?: AbortSignal) => {
     setLoading(true);
     setError(null);
     const tz = getClientTimezone();
+    const entryKey = buildSessionEntryKey(region, name, tag);
+    const isFirstSessionEntry = !hasSessionEntered(entryKey);
 
     try {
-      const url = `/api/player/${encodeURIComponent(region)}/${encodeURIComponent(name)}/${encodeURIComponent(tag)}?tz=${encodeURIComponent(tz)}`;
-      const res = await fetch(url, { cache: 'no-store' });
+      const params = new URLSearchParams({ tz });
+      if (isFirstSessionEntry) {
+        params.set('entry', '1');
+      }
+      const url = `/api/player/${encodeURIComponent(region)}/${encodeURIComponent(name)}/${encodeURIComponent(tag)}?${params.toString()}`;
+      const res = await fetch(url, { cache: 'no-store', signal });
+      if (signal?.aborted) return;
       const json = await res.json();
+      if (signal?.aborted) return;
 
       if (!res.ok) {
         const apiErr = json as ApiErrorResponse;
@@ -76,6 +92,8 @@ export function PlayerDashboardClient({
       }
 
       const dto = json as PlayerDashboardResponse;
+      // Mark after a successful load so React StrictMode cleanup/remount never drops the first-entry sync.
+      markSessionEntered(entryKey);
       setData(dto);
       applyCooldownFromMeta(dto.meta.nextManualSyncAt);
 
@@ -88,13 +106,18 @@ export function PlayerDashboardClient({
         lastRr: dto.rank.currentRr,
         viewedAt: new Date().toISOString(),
       });
-    } catch {
+    } catch (err) {
+      if (signal?.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
+        return;
+      }
       setError({
         code: 'UPSTREAM_UNAVAILABLE',
         message: 'Falha de conexão com o servidor. Verifique sua internet e tente novamente.',
       });
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) {
+        setLoading(false);
+      }
     }
   }, [region, name, tag, applyCooldownFromMeta]);
 
@@ -106,7 +129,9 @@ export function PlayerDashboardClient({
   }, [data]);
 
   useEffect(() => {
-    fetchDashboard();
+    const controller = new AbortController();
+    fetchDashboard(controller.signal);
+    return () => controller.abort();
   }, [fetchDashboard]);
 
   useEffect(() => {
@@ -148,6 +173,9 @@ export function PlayerDashboardClient({
 
       if (!res.ok) {
         const apiErr = json as ApiErrorResponse;
+        if (apiErr.error?.retryAfterSec) {
+          setCooldownSec(apiErr.error.retryAfterSec);
+        }
         setSyncMessage(apiErr.error?.message ?? 'Não foi possível atualizar agora.');
         return;
       }
@@ -164,7 +192,11 @@ export function PlayerDashboardClient({
         lastRr: dto.rank.currentRr,
         viewedAt: new Date().toISOString(),
       });
-      setSyncMessage('Dados atualizados com sucesso.');
+      setSyncMessage(
+        dto.meta.dataSource === 'cache-fallback'
+          ? (dto.meta.staleReason ?? 'Não foi possível atualizar agora. Mantendo os últimos dados salvos.')
+          : 'Dados atualizados com sucesso.',
+      );
     } catch {
       setSyncMessage('Erro de rede ao sincronizar. Mantendo dados atuais.');
     } finally {
@@ -216,7 +248,7 @@ export function PlayerDashboardClient({
           <div className="flex flex-wrap items-center justify-center gap-3">
             <button
               type="button"
-              onClick={fetchDashboard}
+              onClick={() => fetchDashboard()}
               className="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-[#FF4655] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#ff5a68]"
             >
               <RefreshCw className="h-4 w-4" />
@@ -264,6 +296,8 @@ export function PlayerDashboardClient({
             <TodaySummaryHero
               today={data.todaySummary}
               overview={data.overview}
+              isSyncing={isSyncing}
+              cooldownSec={cooldownSec}
               onSync={handleManualSync}
               onJumpToHistory={handleJumpToHistory}
             />

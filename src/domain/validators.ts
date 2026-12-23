@@ -59,6 +59,7 @@ export const PlayerQuerySchema = z.object({
   tz: TimezoneSchema.optional().default('America/Sao_Paulo'),
   queue: QueueFilterSchema.optional().default('competitive'),
   limit: z.coerce.number().int().min(5).max(50).optional().default(20),
+  entry: z.enum(['0', '1']).optional(),
 });
 
 export const SyncRequestBodySchema = z
