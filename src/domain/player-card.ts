@@ -1,4 +1,3 @@
-import type { AccountProfile } from './types';
 import { isAllowedAssetUrl } from './validators';
 
 /**
@@ -18,14 +17,4 @@ export function resolvePlayerCardUrl(
 export function getPlayerInitials(gameName: string): string {
   const trimmed = gameName.trim();
   return trimmed ? trimmed.slice(0, 2).toUpperCase() : '??';
-}
-
-export function resolvePlayerCardVisuals(
-  account: Pick<AccountProfile, 'cardSmallUrl' | 'cardWideUrl'>,
-  failedUrls?: { small?: string | null; wide?: string | null },
-): { avatarUrl: string | null; bannerUrl: string | null } {
-  return {
-    avatarUrl: resolvePlayerCardUrl(account.cardSmallUrl, failedUrls?.small),
-    bannerUrl: resolvePlayerCardUrl(account.cardWideUrl, failedUrls?.wide),
-  };
 }

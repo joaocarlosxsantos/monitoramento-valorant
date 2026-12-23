@@ -81,10 +81,10 @@ export function PlayerCardBanner({ cardWideUrl, className }: PlayerCardBannerPro
         unoptimized
         draggable={false}
         onError={() => setFailedUrl(url)}
-        className="object-cover object-center opacity-60 select-none"
+        className="object-cover object-center opacity-80 select-none"
       />
-      <div className="absolute inset-0 bg-gradient-to-r from-[#0E131C]/95 via-[#0E131C]/80 to-[#0E131C]/65" />
-      <div className="absolute inset-0 bg-gradient-to-t from-[#0E131C]/85 via-transparent to-[#0E131C]/45" />
+      <div className="absolute inset-0 bg-gradient-to-r from-[#0E131C]/90 via-[#0E131C]/72 to-[#0E131C]/65 lg:from-[#0E131C]/88 lg:via-[#0E131C]/65 lg:to-[#0E131C]/20" />
+      <div className="absolute inset-0 bg-gradient-to-t from-[#0E131C]/55 via-transparent to-[#0E131C]/25" />
     </div>
   );
 }
