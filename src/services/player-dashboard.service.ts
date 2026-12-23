@@ -6,6 +6,7 @@ import {
 import {
   getCompetitiveMatchesForAnalytics,
   getCompetitiveMatchesWithPartyData,
+  getLatestCompetitiveMatch,
   getMatchPlayerStatsSince,
   getOldestCompetitiveMatchPlayedAt,
   getRecentMatchPlayerStats,
@@ -25,8 +26,10 @@ import { buildRoundStatsSummary } from '@/domain/round-stats';
 import { computeDailyRrTimeline } from '@/domain/rr-timeline';
 import { buildTimePerformanceSummary } from '@/domain/time-performance';
 import { computeTodaySummary } from '@/domain/today-summary';
+import { getTodayLocalDate, shiftLocalDateKey, toLocalDateKey } from '@/domain/timezone';
 import {
   buildWeeklyReport,
+  WEEKLY_REPORT_FULL_DAYS,
   WEEKLY_REPORT_TIMEZONE,
   type WeeklyReportOutput,
 } from '@/domain/weekly-report';
@@ -48,6 +51,10 @@ import { AppError } from '@/lib/errors';
 import { extractSafeDbErrorMeta, logEvent } from '@/lib/logger';
 import { selectValorantProvider } from '@/providers/factory';
 import { ProviderError } from '@/providers/types';
+import {
+  backfillPlayerHistoryGap,
+  type BackfillGapIncompleteReason,
+} from './player-history.service';
 import {
   getManualSyncCooldownRemaining,
   getNextManualSyncIso,
@@ -107,6 +114,96 @@ function mergeMatches(
 
 const memoryDashboardCache = new Map<string, MemoryCacheEntry>();
 const mcpSyncFailureTimestamps = new Map<string, number>();
+
+interface UnresolvedWeeklyHistoryGap {
+  anchorMatchId: string;
+  anchorPlayedAt: Date;
+  reason: string;
+}
+
+const weeklyHistoryGaps = new Map<string, UnresolvedWeeklyHistoryGap>();
+const WEEKLY_SYNC_BACKFILL_BUDGET_MS = 40_000;
+const WEEKLY_GAP_BACKFILL_MAX_PAGES = 2;
+const HENRIK_MATCHES_SUBPAGE_SIZE = 10;
+
+function getActiveWeeklyGap(
+  keys: string[],
+  previousStartDate: string,
+): UnresolvedWeeklyHistoryGap | null {
+  for (const key of keys) {
+    const gap = weeklyHistoryGaps.get(key);
+    if (!gap) continue;
+    // Se a âncora já saiu das duas janelas de 7 dias, a lacuna não afeta mais o relatório.
+    if (toLocalDateKey(gap.anchorPlayedAt, WEEKLY_REPORT_TIMEZONE) < previousStartDate) {
+      weeklyHistoryGaps.delete(key);
+      continue;
+    }
+    return gap;
+  }
+  return null;
+}
+
+function setWeeklyGap(keys: string[], gap: UnresolvedWeeklyHistoryGap): void {
+  for (const key of keys) {
+    if (key) weeklyHistoryGaps.set(key, gap);
+  }
+}
+
+function clearWeeklyGap(keys: string[]): void {
+  for (const key of keys) {
+    if (key) weeklyHistoryGaps.delete(key);
+  }
+}
+
+function findLatestCompetitiveMatchInList(
+  matches: MatchPlayerRecord[],
+): { matchId: string; playedAt: Date } | null {
+  let latest: { matchId: string; playedAt: Date; ts: number } | null = null;
+  for (const m of matches) {
+    if (m.queueId.toLowerCase() !== 'competitive') continue;
+    const ts = new Date(m.startedAt).getTime();
+    if (!Number.isFinite(ts)) continue;
+    if (!latest || ts > latest.ts) {
+      latest = { matchId: m.matchId, playedAt: new Date(ts), ts };
+    }
+  }
+  return latest ? { matchId: latest.matchId, playedAt: latest.playedAt } : null;
+}
+
+function syncedBatchReachesAnchorOrWindowStart(
+  syncedMatches: MatchPlayerRecord[],
+  anchor: { matchId: string; playedAt: Date },
+  previousStartDate: string,
+): boolean {
+  const anchorMs = anchor.playedAt.getTime();
+  for (const m of syncedMatches) {
+    if (m.matchId === anchor.matchId) return true;
+    const ts = new Date(m.startedAt).getTime();
+    if (Number.isFinite(ts) && ts <= anchorMs) return true;
+    if (toLocalDateKey(m.startedAt, WEEKLY_REPORT_TIMEZONE) < previousStartDate) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function toSafeGapIncompleteReason(reason: BackfillGapIncompleteReason | 'short_sync_batch'): string {
+  switch (reason) {
+    case 'budget_exceeded':
+      return 'Janela incompleta: tempo limite atingido ao completar partidas desde a última sincronização.';
+    case 'cooldown':
+      return 'Janela incompleta: aguardando intervalo do backfill para completar partidas desde a última sincronização.';
+    case 'already_running':
+      return 'Janela incompleta: backfill já em andamento para completar partidas desde a última sincronização.';
+    case 'circuit_open':
+    case 'provider_error':
+      return 'Janela incompleta: falha na API externa ao completar partidas desde a última sincronização.';
+    case 'limit_reached':
+      return 'Janela incompleta: limite de páginas do backfill atingido antes de alcançar a última partida salva.';
+    case 'short_sync_batch':
+      return 'Janela incompleta: lote sincronizado não alcançou a última partida salva.';
+  }
+}
 
 function recordMcpSyncFailureTimestamp(keys: string[], at: Date = new Date()): void {
   const ts = at.getTime();
@@ -859,7 +956,11 @@ export async function getPlayerWeeklyReport(input: {
   const provider = selectValorantProvider();
   const { SYNC_FRESH_TTL_SECONDS } = getServerEnv();
   const platform: Platform = 'pc';
+  const requestStartedAtMs = Date.now();
+  const backfillDeadlineMs = requestStartedAtMs + WEEKLY_SYNC_BACKFILL_BUDGET_MS;
   const now = input.now ?? new Date();
+  const todayLocalDate = getTodayLocalDate(WEEKLY_REPORT_TIMEZONE, now);
+  const previousStartDate = shiftLocalDateKey(todayLocalDate, -(WEEKLY_REPORT_FULL_DAYS * 2));
   const windowSince = new Date(now.getTime() - WEEKLY_REPORT_CUTOFF_MS);
 
   const dbAccount = await findAccountByLookup({
@@ -921,17 +1022,20 @@ export async function getPlayerWeeklyReport(input: {
       lastSyncedAt !== null &&
       now.getTime() - lastSyncedAt.getTime() < SYNC_FRESH_TTL_SECONDS * 1000;
 
+    const cooldownKeys = dbAccount ? [dbAccount.puuid, memKey] : [memKey];
+    const existingGap = getActiveWeeklyGap(cooldownKeys, previousStartDate);
+
     if (isFresh) {
       const stored = await loadStoredWindow();
       const isPartialStored = dbAccount
         ? dbAccount.lastSyncStatus === 'partial'
         : Boolean(memCached?.isPartial);
-      const stale = stored.dbReadFailed || isPartialStored;
+      const stale = stored.dbReadFailed || isPartialStored || existingGap !== null;
       const staleReason = stored.dbReadFailed
         ? DB_READ_FAILED_STALE_REASON
         : isPartialStored
           ? PARTIAL_SYNC_STALE_REASON
-          : null;
+          : existingGap?.reason ?? null;
 
       return buildWeeklyReport({
         account: stored.account,
@@ -941,13 +1045,14 @@ export async function getPlayerWeeklyReport(input: {
         lastSyncedAt: stored.lastSyncedAt,
         oldestStoredMatchAt: stored.oldestStoredMatchAt,
         accountTrackedSince: stored.accountTrackedSince,
+        historyGapDetected: existingGap !== null,
+        historyGapReason: existingGap?.reason ?? null,
         stale,
         staleReason,
         now,
       });
     }
 
-    const cooldownKeys = dbAccount ? [dbAccount.puuid, memKey] : [memKey];
     const remainingCooldown = Math.max(
       getMcpSyncFailureCooldownRemaining(cooldownKeys),
       getManualSyncCooldownRemaining(cooldownKeys, lastManualSyncAt),
@@ -962,6 +1067,8 @@ export async function getPlayerWeeklyReport(input: {
         lastSyncedAt: stored.lastSyncedAt,
         oldestStoredMatchAt: stored.oldestStoredMatchAt,
         accountTrackedSince: stored.accountTrackedSince,
+        historyGapDetected: existingGap !== null,
+        historyGapReason: existingGap?.reason ?? null,
         stale: true,
         staleReason: stored.dbReadFailed
           ? DB_READ_FAILED_STALE_REASON
@@ -969,6 +1076,26 @@ export async function getPlayerWeeklyReport(input: {
         now,
       });
     }
+
+    let preSyncReadFailed = false;
+    const latestStoredBeforeSync = dbAccount
+      ? await getLatestCompetitiveMatch(dbAccount.puuid).catch((err) => {
+          preSyncReadFailed = true;
+          logEvent('warn', 'db_read_weekly_latest_match_failed', {
+            source: 'mcp_weekly_report',
+            ...extractSafeDbErrorMeta(err),
+          });
+          return null;
+        })
+      : findLatestCompetitiveMatchInList(memCached!.matches);
+
+    // Se havia uma lacuna anterior não fechada dentro da janela, mantém a âncora mais antiga para tentar fechá-la.
+    const gapAnchor: { matchId: string; playedAt: Date } | null =
+      existingGap &&
+      (!latestStoredBeforeSync ||
+        existingGap.anchorPlayedAt.getTime() < latestStoredBeforeSync.playedAt.getTime())
+        ? { matchId: existingGap.anchorMatchId, playedAt: existingGap.anchorPlayedAt }
+        : latestStoredBeforeSync;
 
     try {
       const synced = await syncPlayerAccount({
@@ -992,6 +1119,8 @@ export async function getPlayerWeeklyReport(input: {
           lastSyncedAt: stored.lastSyncedAt,
           oldestStoredMatchAt: stored.oldestStoredMatchAt,
           accountTrackedSince: stored.accountTrackedSince,
+          historyGapDetected: existingGap !== null,
+          historyGapReason: existingGap?.reason ?? null,
           stale: true,
           staleReason: stored.dbReadFailed
             ? DB_READ_FAILED_STALE_REASON
@@ -1010,6 +1139,8 @@ export async function getPlayerWeeklyReport(input: {
           lastSyncedAt: stored.lastSyncedAt,
           oldestStoredMatchAt: stored.oldestStoredMatchAt,
           accountTrackedSince: stored.accountTrackedSince,
+          historyGapDetected: existingGap !== null,
+          historyGapReason: existingGap?.reason ?? null,
           stale: true,
           staleReason: stored.dbReadFailed
             ? DB_READ_FAILED_STALE_REASON
@@ -1021,24 +1152,78 @@ export async function getPlayerWeeklyReport(input: {
       const syncedAt = synced.syncedAt ?? now;
       const syncedEvents = mergeMmrEvents(synced.mmrEvents ?? [], synced.timelineMmrEvents);
       const syncedMatches = synced.matches ?? [];
+      let backfilledMatches: MatchPlayerRecord[] = [];
+      let historyGapDetected = false;
+      let historyGapReason: string | null = null;
 
+      if (gapAnchor && syncedMatches.length > 0) {
+        const reachedAnchor = syncedBatchReachesAnchorOrWindowStart(
+          syncedMatches,
+          gapAnchor,
+          previousStartDate,
+        );
+
+        if (reachedAnchor) {
+          clearWeeklyGap(cooldownKeys);
+        } else if (syncedMatches.length >= HENRIK_MATCHES_SUBPAGE_SIZE) {
+          const backfillResult = await backfillPlayerHistoryGap({
+            provider,
+            account: synced.account,
+            start: syncedMatches.length,
+            anchorMatchId: gapAnchor.matchId,
+            anchorPlayedAt: gapAnchor.playedAt,
+            stopBeforeLocalDate: previousStartDate,
+            timezone: WEEKLY_REPORT_TIMEZONE,
+            maxPages: WEEKLY_GAP_BACKFILL_MAX_PAGES,
+            deadlineMs: backfillDeadlineMs,
+          });
+          backfilledMatches = backfillResult.matches;
+
+          if (backfillResult.status === 'closed') {
+            clearWeeklyGap(cooldownKeys);
+          } else {
+            historyGapDetected = true;
+            historyGapReason = toSafeGapIncompleteReason(backfillResult.reason);
+            setWeeklyGap(cooldownKeys, {
+              anchorMatchId: gapAnchor.matchId,
+              anchorPlayedAt: gapAnchor.playedAt,
+              reason: historyGapReason,
+            });
+          }
+        } else if (toLocalDateKey(gapAnchor.playedAt, WEEKLY_REPORT_TIMEZONE) >= previousStartDate) {
+          historyGapDetected = true;
+          historyGapReason = toSafeGapIncompleteReason('short_sync_batch');
+          setWeeklyGap(cooldownKeys, {
+            anchorMatchId: gapAnchor.matchId,
+            anchorPlayedAt: gapAnchor.playedAt,
+            reason: historyGapReason,
+          });
+        } else {
+          clearWeeklyGap(cooldownKeys);
+        }
+      } else if (existingGap) {
+        historyGapDetected = true;
+        historyGapReason = existingGap.reason;
+      }
+
+      const combinedSyncedMatches = mergeMatches(syncedMatches, backfilledMatches);
       let effectiveEvents = syncedEvents;
-      let effectiveMatches = syncedMatches;
+      let effectiveMatches = combinedSyncedMatches;
       let oldestStoredMatchAt: Date | null = null;
-      let dbReadFailed = false;
+      let dbReadFailed = preSyncReadFailed;
 
       if (dbAccount) {
         const dbData = await readDbWeeklyWindow(synced.account, windowSince);
         effectiveEvents = mergeMmrEvents(syncedEvents, dbData.mmrEvents);
-        effectiveMatches = mergeMatches(syncedMatches, dbData.matches);
+        effectiveMatches = mergeMatches(combinedSyncedMatches, dbData.matches);
         oldestStoredMatchAt = dbData.oldestMatchPlayedAt;
-        dbReadFailed = dbData.dbReadFailed;
+        dbReadFailed = dbReadFailed || dbData.dbReadFailed;
       } else if (memCached) {
         effectiveEvents = mergeMmrEvents(
           syncedEvents,
           mergeMmrEvents(memCached.mmrEvents, memCached.timelineMmrEvents),
         );
-        effectiveMatches = mergeMatches(syncedMatches, memCached.matches);
+        effectiveMatches = mergeMatches(combinedSyncedMatches, memCached.matches);
         const latestMem = memoryDashboardCache.get(memKey);
         memoryDashboardCache.set(memKey, {
           account: synced.account,
@@ -1052,12 +1237,12 @@ export async function getPlayerWeeklyReport(input: {
         });
       }
 
-      const stale = dbReadFailed || Boolean(synced.isPartial);
+      const stale = dbReadFailed || Boolean(synced.isPartial) || historyGapDetected;
       const staleReason = dbReadFailed
         ? DB_READ_FAILED_STALE_REASON
         : synced.isPartial
           ? PARTIAL_SYNC_STALE_REASON
-          : null;
+          : historyGapReason;
 
       return buildWeeklyReport({
         account: synced.account,
@@ -1067,6 +1252,8 @@ export async function getPlayerWeeklyReport(input: {
         lastSyncedAt: syncedAt,
         oldestStoredMatchAt,
         accountTrackedSince: dbAccount ? dbAccount.createdAt : null,
+        historyGapDetected,
+        historyGapReason,
         stale,
         staleReason,
         now,
@@ -1084,6 +1271,8 @@ export async function getPlayerWeeklyReport(input: {
         lastSyncedAt: stored.lastSyncedAt,
         oldestStoredMatchAt: stored.oldestStoredMatchAt,
         accountTrackedSince: stored.accountTrackedSince,
+        historyGapDetected: existingGap !== null,
+        historyGapReason: existingGap?.reason ?? null,
         stale: true,
         staleReason: stored.dbReadFailed ? DB_READ_FAILED_STALE_REASON : toSafeWeeklyStaleReason(err),
         now,

@@ -352,3 +352,27 @@ export async function getOldestCompetitiveMatchPlayedAt(puuid: string): Promise<
 
   return rows[0]?.playedAt ?? null;
 }
+
+export async function getLatestCompetitiveMatch(
+  puuid: string,
+): Promise<{ matchId: string; playedAt: Date } | null> {
+  const db = getDb();
+  if (!db) return null;
+
+  const rows = await db
+    .select({
+      matchId: matchPlayerStats.matchId,
+      playedAt: matchPlayerStats.playedAt,
+    })
+    .from(matchPlayerStats)
+    .where(
+      and(
+        eq(matchPlayerStats.puuid, puuid),
+        eq(matchPlayerStats.queueId, 'competitive'),
+      ),
+    )
+    .orderBy(desc(matchPlayerStats.playedAt))
+    .limit(1);
+
+  return rows[0] ?? null;
+}
