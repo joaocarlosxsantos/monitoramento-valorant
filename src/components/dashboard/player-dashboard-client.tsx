@@ -82,6 +82,7 @@ export function PlayerDashboardClient({
         region: dto.account.region,
         name: dto.account.gameName,
         tag: dto.account.tagLine,
+        lastTierId: dto.rank.currentTierId,
         lastTierName: dto.rank.currentTierName,
         lastRr: dto.rank.currentRr,
         viewedAt: new Date().toISOString(),
@@ -153,6 +154,15 @@ export function PlayerDashboardClient({
       const dto = json as PlayerDashboardResponse;
       setData(dto);
       applyCooldownFromMeta(dto.meta.nextManualSyncAt);
+      saveRecentAccount({
+        region: dto.account.region,
+        name: dto.account.gameName,
+        tag: dto.account.tagLine,
+        lastTierId: dto.rank.currentTierId,
+        lastTierName: dto.rank.currentTierName,
+        lastRr: dto.rank.currentRr,
+        viewedAt: new Date().toISOString(),
+      });
       setSyncMessage('Dados atualizados com sucesso.');
     } catch {
       setSyncMessage('Erro de rede ao sincronizar. Mantendo dados atuais.');

@@ -46,6 +46,29 @@ export const TIER_MAP: Record<number, TierMeta> = {
   27: { id: 27, name: 'Radiant', division: 'Radiant', accentHex: '#FDE047' },
 };
 
+export const COMPETITIVE_TIER_TABLE_UUID = '03621f52-342b-cf4e-4f86-9350a49c6d04';
+
+export type RankIconVariant = 'small' | 'large';
+
+export function isValidRankTierId(tierId: number | null | undefined): tierId is number {
+  return (
+    typeof tierId === 'number' &&
+    Number.isInteger(tierId) &&
+    Object.prototype.hasOwnProperty.call(TIER_MAP, tierId)
+  );
+}
+
+export function getRankIconUrl(
+  tierId: number | null | undefined,
+  variant: RankIconVariant = 'small',
+): string | null {
+  if (!isValidRankTierId(tierId)) {
+    return null;
+  }
+  const filename = variant === 'large' ? 'largeicon.png' : 'smallicon.png';
+  return `https://media.valorant-api.com/competitivetiers/${COMPETITIVE_TIER_TABLE_UUID}/${tierId}/${filename}`;
+}
+
 export function getTierMeta(tierId: number | null | undefined, fallbackName?: string | null): TierMeta {
   if (tierId !== null && tierId !== undefined && TIER_MAP[tierId]) {
     return TIER_MAP[tierId];

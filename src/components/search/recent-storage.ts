@@ -6,6 +6,7 @@ export interface RecentAccountItem {
   region: Region;
   name: string;
   tag: string;
+  lastTierId?: number;
   lastTierName?: string;
   lastRr?: number;
   viewedAt: string;

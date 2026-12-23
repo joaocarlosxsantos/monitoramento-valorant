@@ -11,6 +11,7 @@ import {
   YAxis,
 } from 'recharts';
 import { KiboCard } from '@/components/ui/kibo-primitives';
+import { RankIcon } from '@/components/ui/rank-icon';
 import type { RrHistoryPoint } from '@/domain/types';
 import { cn, formatDecimal, formatLocalDatePtBr, formatSignedRr } from '@/lib/format';
 
@@ -53,14 +54,24 @@ function CustomTooltip({
         {item.scoreLine && <span className="font-mono text-slate-200">{item.scoreLine}</span>}
       </div>
 
+      <div className="mt-2 flex items-center gap-2 border-t border-white/[0.08] pt-2">
+        <RankIcon
+          tierId={item.tierId}
+          tierName={item.tierName}
+          size={20}
+          variant="small"
+          className="h-5 w-5"
+        />
+        <span className="truncate font-semibold text-slate-100">{item.tierName}</span>
+        <span className="ml-auto font-mono text-[11px] text-slate-300 tabular-nums">
+          {item.rrAfter} RR
+        </span>
+      </div>
+
       <div className="mt-2 grid grid-cols-2 gap-2 border-t border-white/[0.08] pt-2 font-mono text-[11px] tabular-nums">
         <div>
           <span className="text-slate-500">Elo: </span>
           <span className="text-slate-200">{item.eloAfter}</span>
-        </div>
-        <div>
-          <span className="text-slate-500">Tier: </span>
-          <span className="text-slate-200">{item.rrAfter} RR</span>
         </div>
         {item.kd !== null && (
           <div>
