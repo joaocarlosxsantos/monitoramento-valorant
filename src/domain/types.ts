@@ -286,6 +286,18 @@ export interface MatchesPagination {
   hasMore: boolean;
 }
 
+export interface HistoryBackfillMeta {
+  fetchedCount: number;
+  start: number;
+  nextStart: number;
+  reachedEnd: boolean;
+}
+
+export interface HistoryBackfillResponse {
+  dashboard: PlayerDashboardResponse;
+  backfill: HistoryBackfillMeta;
+}
+
 export interface PlayerDashboardResponse {
   meta: DashboardMeta;
   account: AccountProfile;

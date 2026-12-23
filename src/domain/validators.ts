@@ -59,6 +59,10 @@ export const MIN_MATCHES_LIMIT = 5;
 export const DEFAULT_MATCHES_LIMIT = 20;
 export const MAX_MATCHES_LIMIT = 100;
 export const MATCHES_PAGE_STEP = 20;
+export const BACKFILL_PAGE_SIZE = 20;
+export const DEFAULT_BACKFILL_START = 20;
+export const MAX_BACKFILL_START = 80;
+export const DEFAULT_BACKFILL_LIMIT = 40;
 
 export const PlayerQuerySchema = z.object({
   tz: TimezoneSchema.optional().default('America/Sao_Paulo'),
@@ -80,6 +84,31 @@ export const SyncRequestBodySchema = z
   })
   .optional()
   .default({});
+
+export const HistoryBackfillBodySchema = z
+  .object({
+    tz: TimezoneSchema.optional(),
+    start: z
+      .number()
+      .int('O deslocamento inicial deve ser um número inteiro.')
+      .min(0, 'O deslocamento inicial deve ser entre 0 e 80.')
+      .max(MAX_BACKFILL_START, 'O deslocamento inicial deve ser entre 0 e 80.')
+      .optional()
+      .default(DEFAULT_BACKFILL_START),
+    limit: z
+      .number()
+      .int('O limite deve ser um número inteiro.')
+      .min(MIN_MATCHES_LIMIT, 'O limite deve ser entre 5 e 100.')
+      .max(MAX_MATCHES_LIMIT, 'O limite deve ser entre 5 e 100.')
+      .optional()
+      .default(DEFAULT_BACKFILL_LIMIT),
+  })
+  .optional()
+  .default({
+    tz: 'America/Sao_Paulo',
+    start: DEFAULT_BACKFILL_START,
+    limit: DEFAULT_BACKFILL_LIMIT,
+  });
 
 export function normalizeRiotPart(value: string): string {
   return value.trim().toLowerCase();

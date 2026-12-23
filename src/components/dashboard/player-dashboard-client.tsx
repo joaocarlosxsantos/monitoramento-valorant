@@ -6,8 +6,13 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { saveRecentAccount } from '@/components/search/recent-storage';
 import { KiboCard, KiboSkeleton, KiboTabs } from '@/components/ui/kibo-primitives';
 import { StaggerContainer, StaggerItem } from '@/components/ui/motion-primitives';
-import type { PlayerDashboardResponse } from '@/domain/types';
-import { DEFAULT_MATCHES_LIMIT, MATCHES_PAGE_STEP } from '@/domain/validators';
+import type { HistoryBackfillResponse, PlayerDashboardResponse } from '@/domain/types';
+import {
+  BACKFILL_PAGE_SIZE,
+  DEFAULT_BACKFILL_START,
+  DEFAULT_MATCHES_LIMIT,
+  MATCHES_PAGE_STEP,
+} from '@/domain/validators';
 import type { ApiErrorResponse } from '@/lib/errors';
 import { AgentsPerformanceTable } from './agents-performance-table';
 import { MapsPerformanceGrid } from './maps-performance-grid';
@@ -47,6 +52,12 @@ export function PlayerDashboardClient({
   const [currentLimit, setCurrentLimit] = useState(DEFAULT_MATCHES_LIMIT);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
   const [loadMoreError, setLoadMoreError] = useState<string | null>(null);
+  const [isBackfilling, setIsBackfilling] = useState(false);
+  const [backfillCooldownSec, setBackfillCooldownSec] = useState(0);
+  const [nextBackfillStart, setNextBackfillStart] = useState(DEFAULT_BACKFILL_START);
+  const [backfillReachedEnd, setBackfillReachedEnd] = useState(false);
+  const [backfillMessage, setBackfillMessage] = useState<string | null>(null);
+  const [backfillError, setBackfillError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<TabId>('matches');
   const tabsRef = useRef<HTMLDivElement | null>(null);
 
@@ -71,6 +82,11 @@ export function PlayerDashboardClient({
     setLoading(true);
     setError(null);
     setLoadMoreError(null);
+    setBackfillMessage(null);
+    setBackfillError(null);
+    setBackfillReachedEnd(false);
+    setBackfillCooldownSec(0);
+    setNextBackfillStart(DEFAULT_BACKFILL_START);
     setCurrentLimit(DEFAULT_MATCHES_LIMIT);
     const tz = getClientTimezone();
     const entryKey = buildSessionEntryKey(region, name, tag);
@@ -102,6 +118,7 @@ export function PlayerDashboardClient({
       // Mark after a successful load so React StrictMode cleanup/remount never drops the first-entry sync.
       markSessionEntered(entryKey);
       setData(dto);
+      setNextBackfillStart(Math.max(DEFAULT_BACKFILL_START, dto.recentMatches.length));
       applyCooldownFromMeta(dto.meta.nextManualSyncAt);
 
       saveRecentAccount({
@@ -148,6 +165,14 @@ export function PlayerDashboardClient({
     }, 1000);
     return () => clearInterval(timer);
   }, [cooldownSec]);
+
+  useEffect(() => {
+    if (backfillCooldownSec <= 0) return;
+    const timer = setInterval(() => {
+      setBackfillCooldownSec((prev) => (prev > 1 ? prev - 1 : 0));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [backfillCooldownSec]);
 
   async function handleManualSync() {
     if (isSyncing || cooldownSec > 0) return;
@@ -236,11 +261,85 @@ export function PlayerDashboardClient({
       const dto = json as PlayerDashboardResponse;
       setData(dto);
       setCurrentLimit(dto.matchesPagination.limit);
+      setNextBackfillStart((prev) => Math.max(prev, dto.recentMatches.length));
       applyCooldownFromMeta(dto.meta.nextManualSyncAt);
     } catch {
       setLoadMoreError('Falha de conexão ao carregar mais partidas. Tente novamente.');
     } finally {
       setIsLoadingMore(false);
+    }
+  }
+
+  async function handleBackfillOlder() {
+    if (isBackfilling || backfillCooldownSec > 0 || backfillReachedEnd || !data) return;
+    setIsBackfilling(true);
+    setBackfillError(null);
+    setBackfillMessage(null);
+    const tz = getClientTimezone();
+    const requestedLimit = Math.min(
+      data.recentMatches.length + BACKFILL_PAGE_SIZE,
+      data.matchesPagination.maxLimit,
+    );
+
+    try {
+      const url = `/api/player/${encodeURIComponent(region)}/${encodeURIComponent(name)}/${encodeURIComponent(tag)}/history`;
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          tz,
+          start: nextBackfillStart,
+          limit: requestedLimit,
+        }),
+      });
+      const json = await res.json();
+
+      if (res.status === 429) {
+        const apiErr = json as ApiErrorResponse;
+        if (apiErr.error?.retryAfterSec) {
+          setBackfillCooldownSec(apiErr.error.retryAfterSec);
+        }
+        setBackfillError(
+          apiErr.error?.message ?? 'Aguarde antes de buscar mais partidas antigas.',
+        );
+        return;
+      }
+
+      if (res.status === 202) {
+        setBackfillMessage(
+          'Busca de partidas antigas já está em andamento. Aguarde alguns segundos.',
+        );
+        return;
+      }
+
+      if (!res.ok) {
+        const apiErr = json as ApiErrorResponse;
+        setBackfillError(
+          apiErr.error?.message ?? 'Não foi possível buscar partidas mais antigas agora.',
+        );
+        return;
+      }
+
+      const payload = json as HistoryBackfillResponse;
+      setData(payload.dashboard);
+      setCurrentLimit(payload.dashboard.matchesPagination.limit);
+      applyCooldownFromMeta(payload.dashboard.meta.nextManualSyncAt);
+      setNextBackfillStart(payload.backfill.nextStart);
+      setBackfillReachedEnd(payload.backfill.reachedEnd);
+
+      if (payload.backfill.fetchedCount > 0) {
+        setBackfillMessage(
+          payload.backfill.fetchedCount === 1
+            ? '1 partida antiga carregada.'
+            : `${payload.backfill.fetchedCount} partidas antigas carregadas.`,
+        );
+      } else {
+        setBackfillMessage('Nenhuma partida competitiva mais antiga encontrada.');
+      }
+    } catch {
+      setBackfillError('Falha de conexão ao buscar partidas antigas. Tente novamente.');
+    } finally {
+      setIsBackfilling(false);
     }
   }
 
@@ -401,6 +500,12 @@ export function PlayerDashboardClient({
               isLoadingMore={isLoadingMore}
               loadMoreError={loadMoreError}
               onLoadMore={handleLoadMore}
+              isBackfilling={isBackfilling}
+              backfillCooldownSec={backfillCooldownSec}
+              backfillReachedEnd={backfillReachedEnd}
+              backfillMessage={backfillMessage}
+              backfillError={backfillError}
+              onBackfillOlder={handleBackfillOlder}
             />
           )}
           {activeTab === 'agents' && <AgentsPerformanceTable agents={data.agents} />}
