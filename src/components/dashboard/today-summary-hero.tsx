@@ -1,10 +1,12 @@
 'use client';
 
-import { ArrowDownRight, ArrowUpRight, Flame, RefreshCw } from 'lucide-react';
+import { ArrowDownRight, ArrowUpRight, Flame, RefreshCw, Share2 } from 'lucide-react';
+import { useState } from 'react';
 import { KiboBadge, KiboCard, KiboKpiTile } from '@/components/ui/kibo-primitives';
 import { AnimatedNumber } from '@/components/ui/motion-primitives';
-import type { OverviewSummary, TodaySummary } from '@/domain/types';
+import type { AccountProfile, OverviewSummary, RankSummary, TodaySummary } from '@/domain/types';
 import { cn, formatDecimal, formatLocalDatePtBr, formatPercent } from '@/lib/format';
+import { ShareTodayModal } from './share-today-modal';
 
 function computeDelta(todayVal: number | null, avgVal: number | null, suffix = '', digits = 1) {
   if (todayVal === null || avgVal === null) return { text: null, positive: null };
@@ -18,6 +20,8 @@ function computeDelta(todayVal: number | null, avgVal: number | null, suffix = '
 }
 
 export function TodaySummaryHero({
+  account,
+  rank,
   today,
   overview,
   isSyncing = false,
@@ -25,6 +29,8 @@ export function TodaySummaryHero({
   onSync,
   onJumpToHistory,
 }: {
+  account: AccountProfile;
+  rank: RankSummary;
   today: TodaySummary;
   overview: OverviewSummary;
   isSyncing?: boolean;
@@ -32,6 +38,7 @@ export function TodaySummaryHero({
   onSync: () => void;
   onJumpToHistory: () => void;
 }) {
+  const [shareOpen, setShareOpen] = useState(false);
   const syncDisabled = isSyncing || cooldownSec > 0;
   const totalVolume = today.rrGained + today.rrLost;
   const gainedShare = totalVolume > 0 ? Math.round((today.rrGained / totalVolume) * 100) : 50;
@@ -46,6 +53,7 @@ export function TodaySummaryHero({
   const adrDelta = computeDelta(today.adr, overview.adr, '', 0);
 
   return (
+    <>
     <KiboCard className="relative overflow-hidden border-white/[0.1] p-5 sm:p-6">
       {/* Subtle tactical glow */}
       <div
@@ -69,7 +77,7 @@ export function TodaySummaryHero({
             </span>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {today.streak.count >= 2 && (
               <KiboBadge variant={today.streak.type === 'win' ? 'emerald' : 'crimson'}>
                 <Flame className="h-3 w-3" />
@@ -79,6 +87,14 @@ export function TodaySummaryHero({
             <KiboBadge variant="neutral" className="font-mono tabular-nums">
               {today.matchesCount} {today.matchesCount === 1 ? 'partida' : 'partidas'}
             </KiboBadge>
+            <button
+              type="button"
+              onClick={() => setShareOpen(true)}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-white/10 bg-white/[0.05] px-2.5 py-1 text-xs font-medium text-slate-200 transition-colors hover:border-white/20 hover:bg-white/[0.1] hover:text-white"
+            >
+              <Share2 className="h-3.5 w-3.5" />
+              Compartilhar
+            </button>
           </div>
         </div>
 
@@ -256,5 +272,13 @@ export function TodaySummaryHero({
         )}
       </div>
     </KiboCard>
+    <ShareTodayModal
+      open={shareOpen}
+      onClose={() => setShareOpen(false)}
+      account={account}
+      rank={rank}
+      today={today}
+    />
+    </>
   );
 }
