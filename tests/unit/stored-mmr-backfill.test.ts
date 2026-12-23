@@ -547,4 +547,90 @@ describe('Stored MMR History v2 backfill & HenrikDevProvider', () => {
     expect(timeline.totalRrNet).toBe(4);
     expect(timeline.totalMatchesCount).toBe(2);
   });
+
+  it('usa timeout curto (4 s) e não faz retry em 503 ou erro de rede no stored-mmr-history', async () => {
+    vi.stubEnv('HENRIK_API_KEY', 'secret-key-do-not-log');
+    const timeoutSpy = vi.spyOn(AbortSignal, 'timeout');
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response('Service Unavailable', { status: 503 }))
+      .mockRejectedValueOnce(new TypeError('fetch failed'));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const provider = new HenrikDevProvider();
+
+    await expect(
+      provider.getStoredMmrHistory({
+        region: 'br',
+        platform: 'pc',
+        puuid: 'puuid-123',
+      }),
+    ).rejects.toMatchObject({ code: 'UPSTREAM_UNAVAILABLE', statusCode: 503 });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(timeoutSpy).toHaveBeenLastCalledWith(4000);
+
+    await expect(
+      provider.getStoredMmrHistory({
+        region: 'br',
+        platform: 'pc',
+        puuid: 'puuid-123',
+      }),
+    ).rejects.toMatchObject({ code: 'UPSTREAM_UNAVAILABLE' });
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(timeoutSpy).toHaveBeenLastCalledWith(4000);
+  });
+
+  it('mantém timeout padrão (8 s) e 1 retry em 503 nas demais chamadas da HenrikDev', async () => {
+    vi.useRealTimers();
+    vi.stubEnv('HENRIK_API_KEY', 'secret-key-do-not-log');
+    const timeoutSpy = vi.spyOn(AbortSignal, 'timeout');
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response('Service Unavailable', { status: 503 }))
+      .mockResolvedValueOnce(new Response('Service Unavailable', { status: 503 }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const provider = new HenrikDevProvider();
+
+    await expect(
+      provider.getCurrentMmr({
+        region: 'br',
+        platform: 'pc',
+        puuid: 'puuid-123',
+      }),
+    ).rejects.toMatchObject({ code: 'UPSTREAM_UNAVAILABLE', statusCode: 503 });
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(timeoutSpy).toHaveBeenCalledWith(8000);
+  });
+
+  it('timeout no stored-mmr-history não quebra o sync nem aciona o circuit breaker', async () => {
+    vi.resetModules();
+    const { MockValorantProvider } = await import('@/providers/mock/provider');
+    const { ProviderError } = await import('@/providers/types');
+    const circuitService = await import('@/services/circuit-breaker.service');
+    const failureSpy = vi.spyOn(circuitService, 'recordProviderFailure');
+    const { syncPlayerAccount } = await import('@/services/player-sync.service');
+
+    const provider = new MockValorantProvider(() => new Date('2026-12-23T18:00:00.000Z'));
+    const storedSpy = vi
+      .spyOn(provider, 'getStoredMmrHistory')
+      .mockRejectedValue(new ProviderError('TIMEOUT', 'Tempo limite excedido ao consultar a HenrikDev API.'));
+
+    const result = await syncPlayerAccount({
+      provider,
+      region: 'br',
+      platform: 'pc',
+      name: 'TimeoutUser',
+      tag: 'BR1',
+      timezone: 'America/Sao_Paulo',
+    });
+
+    expect(result.status).toBe('synced');
+    expect(storedSpy).toHaveBeenCalledTimes(1);
+    expect(failureSpy).not.toHaveBeenCalled();
+    expect((await circuitService.getCircuitStatus(provider.name)).isOpen).toBe(false);
+  });
 });

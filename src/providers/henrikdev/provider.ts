@@ -26,6 +26,8 @@ import {
   HenrikStoredMmrHistoryV2ResponseSchema,
 } from './schemas';
 
+export const STORED_MMR_TIMEOUT_MS = 4000;
+
 export class HenrikDevProvider implements ValorantDataProvider {
   readonly name = 'henrikdev' as const;
 
@@ -104,6 +106,7 @@ export class HenrikDevProvider implements ValorantDataProvider {
 
     const raw = await henrikFetchJson(
       `/valorant/v2/by-puuid/stored-mmr-history/${input.region}/${input.platform}/${encodedPuuid}?${params.toString()}`,
+      { timeoutMs: STORED_MMR_TIMEOUT_MS, retry: false },
     );
     const parsed = HenrikStoredMmrHistoryV2ResponseSchema.safeParse(raw);
     if (!parsed.success) {
