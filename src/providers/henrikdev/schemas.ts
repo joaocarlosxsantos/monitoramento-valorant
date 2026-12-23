@@ -99,6 +99,47 @@ export const HenrikMmrHistoryV2ResponseSchema = z.object({
     ]),
 });
 
+const HenrikStoredMmrHistoryItemSchema = z.object({
+  match_id: z.string().min(1),
+  tier: z.object({
+    id: z.number().int(),
+    name: z.string(),
+  }),
+  map: z
+    .object({
+      id: z.string().nullable().optional(),
+      name: z.string().nullable().optional(),
+    })
+    .nullable()
+    .optional(),
+  season: z
+    .object({
+      id: z.string().nullable().optional(),
+      short: z.string().nullable().optional(),
+    })
+    .nullable()
+    .optional(),
+  ranking_in_tier: z.number().int().nullable().optional(),
+  rr: z.number().int().nullable().optional(),
+  last_change: z.number().int().nullable().optional(),
+  mmr_change_to_last_game: z.number().int().nullable().optional(),
+  elo: z.number().int(),
+  refunded_rr: z.number().int().nullable().optional(),
+  was_derank_protected: z.boolean().nullable().optional(),
+  date: z.string().nullable().optional(),
+  date_raw: z.number().nullable().optional(),
+});
+
+export const HenrikStoredMmrHistoryV2ResponseSchema = z.object({
+  status: z.number().optional(),
+  data: z.union([
+    z.array(HenrikStoredMmrHistoryItemSchema),
+    z.object({
+      history: z.array(HenrikStoredMmrHistoryItemSchema),
+    }),
+  ]),
+});
+
 const HenrikMatchPlayerV4Schema = z.object({
   puuid: z.string().min(1),
   team_id: z.string().min(1),
@@ -178,4 +219,5 @@ export const HenrikMatchesV4ResponseSchema = z.object({
 export type HenrikAccountPayload = z.infer<typeof HenrikAccountResponseSchema>;
 export type HenrikMmrV3Payload = z.infer<typeof HenrikMmrV3ResponseSchema>;
 export type HenrikMmrHistoryV2Payload = z.infer<typeof HenrikMmrHistoryV2ResponseSchema>;
+export type HenrikStoredMmrHistoryV2Payload = z.infer<typeof HenrikStoredMmrHistoryV2ResponseSchema>;
 export type HenrikMatchesV4Payload = z.infer<typeof HenrikMatchesV4ResponseSchema>;

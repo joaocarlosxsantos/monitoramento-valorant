@@ -13,6 +13,7 @@ import type {
   HenrikMatchesV4Payload,
   HenrikMmrHistoryV2Payload,
   HenrikMmrV3Payload,
+  HenrikStoredMmrHistoryV2Payload,
 } from './schemas';
 
 function normalizeRegion(raw: string | undefined, fallback: Region = 'br'): Region {
@@ -83,6 +84,43 @@ export function mapHenrikMmrHistory(payload: HenrikMmrHistoryV2Payload): MmrEven
       refundedRr: item.refunded_rr ?? 0,
     };
   });
+}
+
+export function mapHenrikStoredMmrHistory(payload: HenrikStoredMmrHistoryV2Payload): MmrEvent[] {
+  const list = Array.isArray(payload.data) ? payload.data : payload.data.history;
+  const events: MmrEvent[] = [];
+
+  for (const item of list) {
+    let playedAt: string | null = null;
+    if (typeof item.date_raw === 'number' && item.date_raw > 0) {
+      const ms = item.date_raw > 1e12 ? item.date_raw : item.date_raw * 1000;
+      const parsed = new Date(ms);
+      if (!Number.isNaN(parsed.getTime())) playedAt = parsed.toISOString();
+    } else if (item.date) {
+      const parsed = new Date(item.date);
+      if (!Number.isNaN(parsed.getTime())) playedAt = parsed.toISOString();
+    }
+
+    // Skip undated stored items so they never pollute today's bucket.
+    if (!playedAt) continue;
+
+    events.push({
+      matchId: item.match_id,
+      playedAt,
+      seasonId: item.season?.id ?? null,
+      seasonShort: item.season?.short ?? null,
+      mapId: item.map?.id ?? null,
+      mapName: item.map?.name ?? null,
+      tierId: item.tier.id,
+      tierName: item.tier.name,
+      rrAfter: item.rr ?? item.ranking_in_tier ?? 0,
+      eloAfter: item.elo,
+      rrDelta: item.last_change ?? item.mmr_change_to_last_game ?? 0,
+      refundedRr: item.refunded_rr ?? 0,
+    });
+  }
+
+  return events;
 }
 
 export function mapHenrikMatches(

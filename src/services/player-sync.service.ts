@@ -3,7 +3,10 @@ import crypto from 'node:crypto';
 import { upsertAccount } from '@/db/repositories/accounts.repo';
 import { acquireDbSyncLock, releaseDbSyncLock } from '@/db/repositories/locks.repo';
 import { upsertMatchesAndStats } from '@/db/repositories/matches.repo';
-import { upsertMmrEvents } from '@/db/repositories/mmr.repo';
+import {
+  getMmrEventsSince,
+  upsertMmrEvents,
+} from '@/db/repositories/mmr.repo';
 import { upsertDailySnapshot } from '@/db/repositories/snapshots.repo';
 import { computeTodaySummary } from '@/domain/today-summary';
 import type {
@@ -33,6 +36,7 @@ export interface SyncExecutionResult {
   account?: AccountProfile;
   mmr?: MmrSnapshot;
   mmrEvents?: MmrEvent[];
+  timelineMmrEvents?: MmrEvent[];
   matches?: MatchPlayerRecord[];
   syncedAt?: Date;
   isPartial?: boolean;
@@ -206,8 +210,52 @@ export async function syncPlayerAccount(input: {
       upsertMatchesAndStats(matches).catch(() => {}),
     ]);
 
+    // Backfill older days from Stored MMR History v2 exactly once per sync (best-effort),
+    // always after persisting the current endpoint rows so current data takes precedence.
+    const timelineSince = new Date(syncedAt.getTime() - 8 * 24 * 60 * 60 * 1000);
+    const dbWindowEvents = await getMmrEventsSince(account.puuid, timelineSince).catch(() => []);
+    const mergedTimelineMap = new Map<string, MmrEvent>();
+    for (const ev of mmrEvents) {
+      mergedTimelineMap.set(ev.matchId, ev);
+    }
+    for (const ev of dbWindowEvents) {
+      if (!mergedTimelineMap.has(ev.matchId)) {
+        mergedTimelineMap.set(ev.matchId, ev);
+      }
+    }
+
+    if (input.provider.getStoredMmrHistory) {
+      try {
+        const storedEvents = await input.provider.getStoredMmrHistory({
+          region: account.region,
+          platform: account.platform,
+          puuid: account.puuid,
+          size: 100,
+          page: 1,
+        });
+        if (storedEvents.length > 0) {
+          await upsertMmrEvents(account.puuid, storedEvents, input.provider.name).catch(() => {});
+          for (const ev of storedEvents) {
+            if (!mergedTimelineMap.has(ev.matchId)) {
+              mergedTimelineMap.set(ev.matchId, ev);
+            }
+          }
+        }
+      } catch (err) {
+        // Best-effort backfill: never fail the sync or record against the circuit breaker.
+        logEvent('warn', 'stored_mmr_history_backfill_failed', {
+          code: err instanceof ProviderError ? err.code : 'UNKNOWN',
+          statusCode: err instanceof ProviderError ? (err.statusCode ?? null) : null,
+        });
+      }
+    }
+
+    const timelineMmrEvents = Array.from(mergedTimelineMap.values()).sort(
+      (a, b) => new Date(b.playedAt).getTime() - new Date(a.playedAt).getTime(),
+    );
+
     const todaySummary = computeTodaySummary({
-      mmrEvents,
+      mmrEvents: timelineMmrEvents,
       matches,
       currentElo: mmr.currentElo,
       timezone: input.timezone,
@@ -241,6 +289,7 @@ export async function syncPlayerAccount(input: {
       account,
       mmr,
       mmrEvents,
+      timelineMmrEvents,
       matches,
       syncedAt,
       isPartial,

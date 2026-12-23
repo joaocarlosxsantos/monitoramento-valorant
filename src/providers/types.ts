@@ -56,6 +56,14 @@ export interface ValorantDataProvider {
     size?: number;
   }): Promise<MmrEvent[]>;
 
+  getStoredMmrHistory?(input: {
+    region: Region;
+    platform: Platform;
+    puuid: string;
+    size?: number;
+    page?: number;
+  }): Promise<MmrEvent[]>;
+
   getRecentMatches(input: {
     region: Region;
     platform: Platform;

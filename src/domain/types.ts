@@ -205,11 +205,26 @@ export interface DashboardMeta {
   staleReason: string | null;
 }
 
+export interface DailyRrEntry {
+  localDate: string; // YYYY-MM-DD
+  isToday: boolean;
+  rrNet: number | null;
+  matchesCount: number;
+}
+
+export interface RrDailyTimeline {
+  timezone: string;
+  days: DailyRrEntry[];
+  totalRrNet: number | null;
+  totalMatchesCount: number;
+}
+
 export interface PlayerDashboardResponse {
   meta: DashboardMeta;
   account: AccountProfile;
   rank: RankSummary;
   todaySummary: TodaySummary;
+  rrTimeline: RrDailyTimeline;
   overview: OverviewSummary;
   rrHistory: RrHistoryPoint[];
   agents: AgentPerformance[];
