@@ -1,7 +1,7 @@
 import 'server-only';
 import { findAccountByLookup } from '@/db/repositories/accounts.repo';
 import { getRecentMatchPlayerStats } from '@/db/repositories/matches.repo';
-import { getRecentMmrEvents } from '@/db/repositories/mmr.repo';
+import { getMmrEventsSince, getRecentMmrEvents } from '@/db/repositories/mmr.repo';
 import type { AccountRow } from '@/db/schema';
 import {
   aggregateByAgent,
@@ -11,6 +11,7 @@ import {
 } from '@/domain/aggregations';
 import { computeCombatMetrics, computeStreak, isRemakeMatch } from '@/domain/metrics';
 import { buildRankSummary } from '@/domain/ranks';
+import { computeDailyRrTimeline } from '@/domain/rr-timeline';
 import { computeTodaySummary } from '@/domain/today-summary';
 import type {
   AccountProfile,
@@ -36,12 +37,29 @@ import {
 } from './player-sync.service';
 import { enforceRateLimit } from './rate-limit.service';
 
+const TIMELINE_CUTOFF_MS = 8 * 24 * 60 * 60 * 1000;
+
 interface MemoryCacheEntry {
   account: AccountProfile;
   mmr: MmrSnapshot;
   mmrEvents: MmrEvent[];
+  timelineMmrEvents: MmrEvent[];
   matches: MatchPlayerRecord[];
   syncedAt: Date;
+}
+
+function mergeMmrEvents(primary: MmrEvent[], extra?: MmrEvent[]): MmrEvent[] {
+  if (!extra || extra.length === 0) return primary;
+  const byMatchId = new Map<string, MmrEvent>();
+  for (const ev of primary) {
+    byMatchId.set(ev.matchId, ev);
+  }
+  for (const ev of extra) {
+    if (!byMatchId.has(ev.matchId)) {
+      byMatchId.set(ev.matchId, ev);
+    }
+  }
+  return Array.from(byMatchId.values());
 }
 
 const memoryDashboardCache = new Map<string, MemoryCacheEntry>();
@@ -87,6 +105,7 @@ function assembleDashboardDto(input: {
   account: AccountProfile;
   mmr: MmrSnapshot;
   mmrEvents: MmrEvent[];
+  timelineMmrEvents?: MmrEvent[];
   matches: MatchPlayerRecord[];
   timezone: string;
   limit: number;
@@ -99,16 +118,23 @@ function assembleDashboardDto(input: {
 }): PlayerDashboardResponse {
   const now = input.now ?? new Date();
   const rank = buildRankSummary(input.mmr);
+  const mergedMmrEvents = mergeMmrEvents(input.mmrEvents, input.timelineMmrEvents);
   const todaySummary = computeTodaySummary({
-    mmrEvents: input.mmrEvents,
+    mmrEvents: mergedMmrEvents,
     matches: input.matches,
     currentElo: input.mmr.currentElo,
     timezone: input.timezone,
     now,
   });
+  const rrTimeline = computeDailyRrTimeline({
+    mmrEvents: mergedMmrEvents,
+    todaySummary,
+    timezone: input.timezone,
+    now,
+  });
 
   // Stored remake flags predate the RR delta; reconcile so overview/agents/maps match "today".
-  const rrDeltaByMatchId = new Map(input.mmrEvents.map((ev) => [ev.matchId, ev.rrDelta]));
+  const rrDeltaByMatchId = new Map(mergedMmrEvents.map((ev) => [ev.matchId, ev.rrDelta]));
   const windowedMatches = input.matches
     .slice(0, input.limit)
     .map((m) => ({ ...m, isRemake: isRemakeMatch(m, rrDeltaByMatchId.get(m.matchId)) }));
@@ -117,7 +143,7 @@ function assembleDashboardDto(input: {
   const rrHistory = buildRrTimeline(input.mmrEvents, input.matches, input.timezone, now);
   const agents = aggregateByAgent(windowedMatches);
   const maps = aggregateByMap(windowedMatches);
-  const recentMatches = buildMatchHistoryItems(windowedMatches, input.mmrEvents, input.timezone, now);
+  const recentMatches = buildMatchHistoryItems(windowedMatches, mergedMmrEvents, input.timezone, now);
 
   return {
     meta: {
@@ -132,6 +158,7 @@ function assembleDashboardDto(input: {
     account: input.account,
     rank,
     todaySummary,
+    rrTimeline,
     overview: {
       windowSize: input.limit,
       ...overviewCombat,
@@ -171,8 +198,10 @@ export async function getPlayerDashboard(input: {
   }).catch(() => null);
 
   if (dbAccount) {
-    const [dbEvents, dbMatches] = await Promise.all([
+    const timelineSince = new Date(Date.now() - TIMELINE_CUTOFF_MS);
+    const [dbEvents, dbTimelineEvents, dbMatches] = await Promise.all([
       getRecentMmrEvents(dbAccount.puuid, 30).catch(() => []),
+      getMmrEventsSince(dbAccount.puuid, timelineSince).catch(() => []),
       getRecentMatchPlayerStats({
         puuid: dbAccount.puuid,
         region: dbAccount.region as Region,
@@ -190,6 +219,7 @@ export async function getPlayerDashboard(input: {
       account: profile,
       mmr: accountRowToMmr(dbAccount),
       mmrEvents: dbEvents,
+      timelineMmrEvents: dbTimelineEvents,
       matches: dbMatches,
       timezone: input.timezone,
       limit: input.limit,
@@ -230,6 +260,7 @@ export async function getPlayerDashboard(input: {
         account: memCached.account,
         mmr: memCached.mmr,
         mmrEvents: memCached.mmrEvents,
+        timelineMmrEvents: memCached.timelineMmrEvents,
         matches: memCached.matches,
         timezone: input.timezone,
         limit: input.limit,
@@ -262,6 +293,7 @@ export async function getPlayerDashboard(input: {
           account: memCached.account,
           mmr: memCached.mmr,
           mmrEvents: memCached.mmrEvents,
+          timelineMmrEvents: memCached.timelineMmrEvents,
           matches: memCached.matches,
           timezone: input.timezone,
           limit: input.limit,
@@ -282,6 +314,7 @@ export async function getPlayerDashboard(input: {
       account: synced.account,
       mmr: synced.mmr,
       mmrEvents: synced.mmrEvents ?? [],
+      timelineMmrEvents: synced.timelineMmrEvents ?? synced.mmrEvents ?? [],
       matches: synced.matches ?? [],
       syncedAt: synced.syncedAt ?? new Date(),
     };
@@ -292,6 +325,7 @@ export async function getPlayerDashboard(input: {
         account: entry.account,
         mmr: entry.mmr,
         mmrEvents: entry.mmrEvents,
+        timelineMmrEvents: entry.timelineMmrEvents,
         matches: entry.matches,
         timezone: input.timezone,
         limit: input.limit,
@@ -309,6 +343,7 @@ export async function getPlayerDashboard(input: {
           account: memCached.account,
           mmr: memCached.mmr,
           mmrEvents: memCached.mmrEvents,
+          timelineMmrEvents: memCached.timelineMmrEvents,
           matches: memCached.matches,
           timezone: input.timezone,
           limit: input.limit,
@@ -384,10 +419,12 @@ export async function forceSyncPlayerDashboard(input: {
     }
 
     const syncedAt = synced.syncedAt ?? new Date();
+    const timelineMmrEvents = synced.timelineMmrEvents ?? synced.mmrEvents ?? [];
     memoryDashboardCache.set(cacheKey(input.name, input.tag), {
       account: synced.account,
       mmr: synced.mmr,
       mmrEvents: synced.mmrEvents ?? [],
+      timelineMmrEvents,
       matches: synced.matches ?? [],
       syncedAt,
     });
@@ -398,6 +435,7 @@ export async function forceSyncPlayerDashboard(input: {
         account: synced.account,
         mmr: synced.mmr,
         mmrEvents: synced.mmrEvents ?? [],
+        timelineMmrEvents,
         matches: synced.matches ?? [],
         timezone: input.timezone,
         limit: input.limit,
@@ -411,8 +449,10 @@ export async function forceSyncPlayerDashboard(input: {
   } catch (err) {
     // Graceful fallback to DB cache if available
     if (dbAccount) {
-      const [dbEvents, dbMatches] = await Promise.all([
+      const timelineSince = new Date(Date.now() - TIMELINE_CUTOFF_MS);
+      const [dbEvents, dbTimelineEvents, dbMatches] = await Promise.all([
         getRecentMmrEvents(dbAccount.puuid, 30).catch(() => []),
+        getMmrEventsSince(dbAccount.puuid, timelineSince).catch(() => []),
         getRecentMatchPlayerStats({
           puuid: dbAccount.puuid,
           region: dbAccount.region as Region,
@@ -428,6 +468,7 @@ export async function forceSyncPlayerDashboard(input: {
           account: accountRowToProfile(dbAccount),
           mmr: accountRowToMmr(dbAccount),
           mmrEvents: dbEvents,
+          timelineMmrEvents: dbTimelineEvents,
           matches: dbMatches,
           timezone: input.timezone,
           limit: input.limit,
@@ -448,6 +489,7 @@ export async function forceSyncPlayerDashboard(input: {
           account: memCached.account,
           mmr: memCached.mmr,
           mmrEvents: memCached.mmrEvents,
+          timelineMmrEvents: memCached.timelineMmrEvents,
           matches: memCached.matches,
           timezone: input.timezone,
           limit: input.limit,

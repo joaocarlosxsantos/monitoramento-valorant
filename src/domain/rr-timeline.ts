@@ -1,0 +1,109 @@
+import { getTodayLocalDate, shiftLocalDateKey, toLocalDateKey } from './timezone';
+import type { DailyRrEntry, MmrEvent, RrDailyTimeline, TodaySummary } from './types';
+
+export const RR_TIMELINE_DAYS = 7;
+
+export interface ComputeDailyRrTimelineInput {
+  mmrEvents: MmrEvent[];
+  todaySummary: Pick<TodaySummary, 'localDate' | 'rrNet'>;
+  timezone: string;
+  now?: Date;
+}
+
+/**
+ * Computes the net RR for a past day strictly from that day's own MMR events.
+ * Uses `last.eloAfter - (first.eloAfter - first.rrDelta)` when all events belong
+ * to the same non-null season and have `eloAfter > 0`; otherwise sums `rrDelta`.
+ * Never anchors to a previous day's event so gaps in stored history do not bleed
+ * missing matches into the wrong day.
+ */
+function computePastDayRrNet(dayEvents: MmrEvent[]): number {
+  const first = dayEvents[0]!;
+  const last = dayEvents[dayEvents.length - 1]!;
+  const canUseElo =
+    first.seasonId != null &&
+    dayEvents.every((ev) => ev.seasonId === first.seasonId && ev.eloAfter > 0);
+
+  if (canUseElo) {
+    return last.eloAfter - (first.eloAfter - first.rrDelta);
+  }
+
+  return dayEvents.reduce((sum, ev) => sum + ev.rrDelta, 0);
+}
+
+/**
+ * Builds the rolling 7-day local RR timeline (6 previous local days + today,
+ * ordered oldest to newest) plus the 7-day total.
+ * Today's net RR reuses `todaySummary.rrNet` so hero, timeline, and total stay consistent.
+ */
+export function computeDailyRrTimeline(input: ComputeDailyRrTimelineInput): RrDailyTimeline {
+  const { mmrEvents, todaySummary, timezone, now = new Date() } = input;
+  const todayLocalDate = todaySummary.localDate || getTodayLocalDate(timezone, now);
+
+  // Build rolling window keys from oldest (today - 6) to newest (today)
+  const dateKeys: string[] = [];
+  for (let offset = -(RR_TIMELINE_DAYS - 1); offset <= 0; offset++) {
+    dateKeys.push(shiftLocalDateKey(todayLocalDate, offset));
+  }
+  const dateKeySet = new Set(dateKeys);
+
+  // Deduplicate by matchId and group by local date key
+  const uniqueByMatch = new Map<string, MmrEvent>();
+  for (const ev of mmrEvents) {
+    if (!uniqueByMatch.has(ev.matchId)) {
+      uniqueByMatch.set(ev.matchId, ev);
+    }
+  }
+
+  const eventsByDate = new Map<string, MmrEvent[]>();
+  for (const ev of uniqueByMatch.values()) {
+    const key = toLocalDateKey(ev.playedAt, timezone);
+    if (!dateKeySet.has(key)) continue;
+    const list = eventsByDate.get(key) ?? [];
+    list.push(ev);
+    eventsByDate.set(key, list);
+  }
+
+  const days: DailyRrEntry[] = dateKeys.map((localDate) => {
+    const isToday = localDate === todayLocalDate;
+    const dayEvents = (eventsByDate.get(localDate) ?? []).sort(
+      (a, b) => new Date(a.playedAt).getTime() - new Date(b.playedAt).getTime(),
+    );
+
+    if (dayEvents.length === 0) {
+      return {
+        localDate,
+        isToday,
+        rrNet: null,
+        matchesCount: 0,
+      };
+    }
+
+    const rrNet = isToday ? todaySummary.rrNet : computePastDayRrNet(dayEvents);
+    return {
+      localDate,
+      isToday,
+      rrNet,
+      matchesCount: dayEvents.length,
+    };
+  });
+
+  let hasAnyData = false;
+  let totalRrNet = 0;
+  let totalMatchesCount = 0;
+
+  for (const day of days) {
+    totalMatchesCount += day.matchesCount;
+    if (day.rrNet !== null) {
+      hasAnyData = true;
+      totalRrNet += day.rrNet;
+    }
+  }
+
+  return {
+    timezone,
+    days,
+    totalRrNet: hasAnyData ? totalRrNet : null,
+    totalMatchesCount,
+  };
+}

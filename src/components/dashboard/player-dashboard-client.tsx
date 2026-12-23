@@ -13,6 +13,7 @@ import { MapsPerformanceGrid } from './maps-performance-grid';
 import { MatchHistoryTable } from './match-history-table';
 import { OverviewKpiGrid } from './overview-kpi-grid';
 import { RankProgressCard } from './rank-progress-card';
+import { RrDailyTimelineCard } from './rr-daily-timeline';
 import { RrEvolutionChart } from './rr-evolution-chart';
 import { StaleDataBanner } from './stale-data-banner';
 import { SyncStatusBar } from './sync-status-bar';
@@ -260,6 +261,11 @@ export function PlayerDashboardClient({
             <RankProgressCard rank={data.rank} today={data.todaySummary} />
           </div>
         </div>
+      </StaggerItem>
+
+      {/* Rolling 7-day RR Timeline */}
+      <StaggerItem>
+        <RrDailyTimelineCard timeline={data.rrTimeline} />
       </StaggerItem>
 
       {/* Tracker.gg Overview KPIs */}

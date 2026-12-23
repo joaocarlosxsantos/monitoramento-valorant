@@ -52,6 +52,18 @@ export function formatLocalDatePtBr(localDate: string): string {
   return `${parts[2]}/${parts[1]}`;
 }
 
+export function formatWeekdayShortPtBr(localDate: string): string {
+  const parts = localDate.split('-').map(Number);
+  if (parts.length !== 3 || parts.some((n) => Number.isNaN(n))) return '';
+  const utcDate = new Date(Date.UTC(parts[0]!, parts[1]! - 1, parts[2]!));
+  return new Intl.DateTimeFormat('pt-BR', {
+    weekday: 'short',
+    timeZone: 'UTC',
+  })
+    .format(utcDate)
+    .replace(/\.$/, '');
+}
+
 export function formatShortDateTimePtBr(isoDate: string, timeZone: string): string {
   const date = new Date(isoDate);
   if (Number.isNaN(date.getTime())) return '—';

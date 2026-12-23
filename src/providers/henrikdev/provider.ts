@@ -16,12 +16,14 @@ import {
   mapHenrikMatches,
   mapHenrikMmrHistory,
   mapHenrikMmrSnapshot,
+  mapHenrikStoredMmrHistory,
 } from './mappers';
 import {
   HenrikAccountResponseSchema,
   HenrikMatchesV4ResponseSchema,
   HenrikMmrHistoryV2ResponseSchema,
   HenrikMmrV3ResponseSchema,
+  HenrikStoredMmrHistoryV2ResponseSchema,
 } from './schemas';
 
 export class HenrikDevProvider implements ValorantDataProvider {
@@ -84,6 +86,37 @@ export class HenrikDevProvider implements ValorantDataProvider {
     }
     const mapped = mapHenrikMmrHistory(parsed.data);
     return input.size ? mapped.slice(0, input.size) : mapped;
+  }
+
+  async getStoredMmrHistory(input: {
+    region: Region;
+    platform: Platform;
+    puuid: string;
+    size?: number;
+    page?: number;
+  }): Promise<MmrEvent[]> {
+    const encodedPuuid = encodeURIComponent(input.puuid);
+    const params = new URLSearchParams();
+    const size = Math.max(1, input.size ?? 100);
+    const page = Math.max(1, input.page ?? 1);
+    params.set('size', String(size));
+    params.set('page', String(page));
+
+    const raw = await henrikFetchJson(
+      `/valorant/v2/by-puuid/stored-mmr-history/${input.region}/${input.platform}/${encodedPuuid}?${params.toString()}`,
+    );
+    const parsed = HenrikStoredMmrHistoryV2ResponseSchema.safeParse(raw);
+    if (!parsed.success) {
+      logEvent('warn', 'henrik_stored_mmr_schema_invalid', {
+        issueCount: parsed.error.issues.length,
+        paths: parsed.error.issues.slice(0, 5).map((issue) => issue.path.join('.')),
+      });
+      throw new ProviderError(
+        'INVALID_RESPONSE',
+        'Resposta inválida de histórico MMR armazenado da HenrikDev API.',
+      );
+    }
+    return mapHenrikStoredMmrHistory(parsed.data);
   }
 
   async getRecentMatches(input: {

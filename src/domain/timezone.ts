@@ -36,3 +36,16 @@ export function toLocalTimeLabel(dateUtc: Date | string, timeZone: string): stri
 export function getTodayLocalDate(timeZone: string, now: Date = new Date()): string {
   return toLocalDateKey(now, timeZone);
 }
+
+/**
+ * Shifts a calendar date key (`YYYY-MM-DD`) by `deltaDays` in UTC calendar math,
+ * avoiding DST pitfalls from subtracting `N * 24h` in milliseconds.
+ */
+export function shiftLocalDateKey(dateKey: string, deltaDays: number): string {
+  const parts = dateKey.split('-').map(Number);
+  if (parts.length !== 3 || parts.some((n) => Number.isNaN(n))) {
+    return dateKey;
+  }
+  const shifted = new Date(Date.UTC(parts[0]!, parts[1]! - 1, parts[2]! + deltaDays));
+  return shifted.toISOString().slice(0, 10);
+}

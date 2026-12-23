@@ -65,6 +65,18 @@ export class MockValorantProvider implements ValorantDataProvider {
     return input.size ? dataset.mmrHistory.slice(0, input.size) : dataset.mmrHistory;
   }
 
+  async getStoredMmrHistory(input: {
+    region: Region;
+    platform: Platform;
+    puuid: string;
+    size?: number;
+    page?: number;
+  }): Promise<MmrEvent[]> {
+    const account = await this.getAccountByPuuid(input.puuid);
+    const dataset = buildDemoDataset({ ...account, region: input.region }, this.nowFactory());
+    return input.size ? dataset.mmrHistory.slice(0, input.size) : dataset.mmrHistory;
+  }
+
   async getRecentMatches(input: {
     region: Region;
     platform: Platform;
