@@ -103,6 +103,40 @@ export interface TimePerformanceSummary {
   worstWeekday: TimeBucketStat | null;
 }
 
+export interface MatchRoundStats {
+  roundsCount: number;
+  firstBloods: number;
+  firstDeaths: number;
+  kastRounds: number;
+  clutchesWon: number;
+  clutchesAttempted: number;
+  plants: number;
+  defuses: number;
+  weaponKills: Record<string, number>;
+}
+
+export interface WeaponKillStat {
+  weaponName: string;
+  kills: number;
+  sharePct: number;
+}
+
+export interface RoundStatsSummary {
+  analyzedMatchesCount: number;
+  totalRounds: number;
+  kastPct: number | null;
+  firstBloods: number;
+  firstDeaths: number;
+  firstBloodRatePct: number | null;
+  fkFdRatio: number | null;
+  clutchesWon: number;
+  clutchesAttempted: number;
+  clutchWinRatePct: number | null;
+  plants: number;
+  defuses: number;
+  topWeapons: WeaponKillStat[];
+}
+
 export interface MatchPlayerRecord {
   matchId: string;
   puuid: string;
@@ -139,6 +173,7 @@ export interface MatchPlayerRecord {
   roundsWon: number;
   roundsLost: number;
   partyMembers: PartyMember[] | null;
+  roundStats: MatchRoundStats | null;
 }
 
 export interface RankSummary {
@@ -310,6 +345,7 @@ export interface PlayerDashboardResponse {
   maps: MapPerformance[];
   partyStats: PartyStatsSummary;
   timePerformance: TimePerformanceSummary;
+  roundStats: RoundStatsSummary;
   recentMatches: MatchHistoryItem[];
   matchesPagination: MatchesPagination;
 }

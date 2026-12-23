@@ -238,6 +238,7 @@ describe('computeDailyRrTimeline', () => {
       roundsWon: 13,
       roundsLost: 9,
       partyMembers: null,
+      roundStats: null,
     };
 
     const todaySummary = computeTodaySummary({

@@ -20,6 +20,7 @@ import { MatchHistoryTable } from './match-history-table';
 import { OverviewKpiGrid } from './overview-kpi-grid';
 import { PartyStatsSection } from './party-stats-section';
 import { RankProgressCard } from './rank-progress-card';
+import { RoundStatsSection } from './round-stats-section';
 import { RrDailyTimelineCard } from './rr-daily-timeline';
 import { RrEvolutionChart } from './rr-evolution-chart';
 import {
@@ -477,6 +478,11 @@ export function PlayerDashboardClient({
       {/* Performance by Time of Day & Weekday */}
       <StaggerItem>
         <TimePerformanceSection timePerformance={data.timePerformance} />
+      </StaggerItem>
+
+      {/* Round-level Stats: KAST, First Bloods, Clutches & Top Weapons */}
+      <StaggerItem>
+        <RoundStatsSection roundStats={data.roundStats} />
       </StaggerItem>
 
       {/* Tracker.gg Tabs: Matches / Agents / Maps */}

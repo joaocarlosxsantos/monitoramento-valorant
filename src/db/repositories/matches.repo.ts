@@ -1,6 +1,13 @@
 import 'server-only';
 import { and, desc, eq, gte, isNotNull, sql } from 'drizzle-orm';
-import type { MatchPlayerRecord, PartyMember, Platform, QueueFilter, Region } from '@/domain/types';
+import type {
+  MatchPlayerRecord,
+  MatchRoundStats,
+  PartyMember,
+  Platform,
+  QueueFilter,
+  Region,
+} from '@/domain/types';
 import { getDb } from '../index';
 import { matches, matchPlayerStats, type MatchPlayerStatsRow } from '../schema';
 
@@ -11,11 +18,72 @@ export function dedupeMatchPlayerRecords(records: MatchPlayerRecord[]): MatchPla
     const existing = byKey.get(key);
     if (!existing) {
       byKey.set(key, r);
-    } else if (existing.partyMembers === null && r.partyMembers !== null) {
-      byKey.set(key, r);
+    } else if (
+      (existing.partyMembers === null && r.partyMembers !== null) ||
+      (existing.roundStats === null && r.roundStats !== null)
+    ) {
+      byKey.set(key, {
+        ...existing,
+        partyMembers: existing.partyMembers ?? r.partyMembers,
+        roundStats: existing.roundStats ?? r.roundStats,
+      });
     }
   }
   return Array.from(byKey.values());
+}
+
+function toNonNegativeInt(value: unknown): number | null {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return null;
+  return Math.trunc(value);
+}
+
+function normalizeRoundStatsRow(raw: unknown): MatchRoundStats | null {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null;
+  const obj = raw as Record<string, unknown>;
+  const roundsCount = toNonNegativeInt(obj.roundsCount);
+  const firstBloods = toNonNegativeInt(obj.firstBloods);
+  const firstDeaths = toNonNegativeInt(obj.firstDeaths);
+  const kastRounds = toNonNegativeInt(obj.kastRounds);
+  const clutchesWon = toNonNegativeInt(obj.clutchesWon);
+  const clutchesAttempted = toNonNegativeInt(obj.clutchesAttempted);
+  const plants = toNonNegativeInt(obj.plants);
+  const defuses = toNonNegativeInt(obj.defuses);
+
+  if (
+    roundsCount === null ||
+    firstBloods === null ||
+    firstDeaths === null ||
+    kastRounds === null ||
+    clutchesWon === null ||
+    clutchesAttempted === null ||
+    plants === null ||
+    defuses === null
+  ) {
+    return null;
+  }
+
+  const weaponKills: Record<string, number> = {};
+  if (typeof obj.weaponKills === 'object' && obj.weaponKills !== null && !Array.isArray(obj.weaponKills)) {
+    for (const [k, v] of Object.entries(obj.weaponKills as Record<string, unknown>)) {
+      const cleanKey = k.trim();
+      const count = toNonNegativeInt(v);
+      if (cleanKey.length > 0 && count !== null && count > 0) {
+        weaponKills[cleanKey] = count;
+      }
+    }
+  }
+
+  return {
+    roundsCount,
+    firstBloods,
+    firstDeaths,
+    kastRounds,
+    clutchesWon,
+    clutchesAttempted,
+    plants,
+    defuses,
+    weaponKills,
+  };
 }
 
 function normalizePartyMembersRow(raw: unknown): PartyMember[] | null {
@@ -82,6 +150,7 @@ function mapStatsRowToRecord(
     roundsWon: row.roundsWon,
     roundsLost: row.roundsLost,
     partyMembers: normalizePartyMembersRow(row.partyMembers),
+    roundStats: normalizeRoundStatsRow(row.roundStats),
   };
 }
 
@@ -148,12 +217,14 @@ export async function upsertMatchesAndStats(records: MatchPlayerRecord[]): Promi
         queueId: r.queueId,
         mapName: r.mapName,
         partyMembers: r.partyMembers,
+        roundStats: r.roundStats,
       })),
     )
     .onConflictDoUpdate({
       target: [matchPlayerStats.matchId, matchPlayerStats.puuid],
       set: {
         partyMembers: sql`COALESCE(${matchPlayerStats.partyMembers}, excluded.party_members)`,
+        roundStats: sql`COALESCE(${matchPlayerStats.roundStats}, excluded.round_stats)`,
       },
     });
 }

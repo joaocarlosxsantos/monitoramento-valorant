@@ -91,6 +91,7 @@ function makeMatch(id: string, won: boolean, partyMembers: MatchPlayerRecord['pa
     roundsWon: won ? 13 : 7,
     roundsLost: won ? 7 : 13,
     partyMembers,
+    roundStats: null,
   };
 }
 

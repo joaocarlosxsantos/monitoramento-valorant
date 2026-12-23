@@ -1,4 +1,5 @@
 import { isRemakeMatch } from '@/domain/metrics';
+import { extractMatchRoundStats } from '@/domain/round-stats';
 import type {
   AccountProfile,
   MatchPlayerRecord,
@@ -187,6 +188,8 @@ export function mapHenrikMatches(
         }));
     }
 
+    const roundStats = extractMatchRoundStats(match, player.puuid);
+
     results.push({
       matchId: match.metadata.match_id,
       puuid: player.puuid,
@@ -223,6 +226,7 @@ export function mapHenrikMatches(
       roundsWon,
       roundsLost,
       partyMembers,
+      roundStats,
     });
   }
 

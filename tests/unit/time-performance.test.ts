@@ -100,6 +100,7 @@ function makeMatch(
     roundsWon: won ? 13 : 7,
     roundsLost: won ? 7 : 13,
     partyMembers: null,
+    roundStats: null,
     ...overrides,
   };
 }

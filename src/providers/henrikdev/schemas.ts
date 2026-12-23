@@ -186,6 +186,49 @@ const HenrikMatchTeamV4Schema = z.object({
   won: z.boolean(),
 });
 
+const HenrikMatchKillPlayerV4Schema = z.object({
+  puuid: z.string().nullish(),
+  team: z.string().nullish(),
+});
+
+const HenrikMatchKillV4Schema = z.object({
+  round: z.number().int().nullish(),
+  time_in_round_in_ms: z.number().nullish(),
+  killer: HenrikMatchKillPlayerV4Schema.nullish(),
+  victim: HenrikMatchKillPlayerV4Schema.nullish(),
+  assistants: z
+    .array(
+      z.object({
+        puuid: z.string().nullish(),
+      }),
+    )
+    .nullish(),
+  weapon: z
+    .object({
+      id: z.string().nullish(),
+      name: z.string().nullish(),
+      type: z.string().nullish(),
+    })
+    .nullish(),
+});
+
+const HenrikMatchRoundPlayerRefV4Schema = z.object({
+  player: z
+    .object({
+      puuid: z.string().nullish(),
+    })
+    .nullish(),
+});
+
+const HenrikMatchRoundV4Schema = z.object({
+  id: z.number().int().nullish(),
+  winning_team: z.string().nullish(),
+  result: z.string().nullish(),
+  plant: HenrikMatchRoundPlayerRefV4Schema.nullish(),
+  defuse: HenrikMatchRoundPlayerRefV4Schema.nullish(),
+  stats: z.array(HenrikMatchRoundPlayerRefV4Schema).nullish(),
+});
+
 const HenrikMatchItemV4Schema = z.object({
   metadata: z.object({
     match_id: z.string().min(1),
@@ -212,6 +255,8 @@ const HenrikMatchItemV4Schema = z.object({
   }),
   players: z.array(HenrikMatchPlayerV4Schema),
   teams: z.array(HenrikMatchTeamV4Schema).optional().default([]),
+  kills: z.array(HenrikMatchKillV4Schema).optional().default([]),
+  rounds: z.array(HenrikMatchRoundV4Schema).optional().default([]),
 });
 
 export const HenrikMatchesV4ResponseSchema = z.object({

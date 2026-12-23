@@ -41,6 +41,7 @@ function makeRecord(overrides: Partial<MatchPlayerRecord> = {}): MatchPlayerReco
     roundsWon: 13,
     roundsLost: 7,
     partyMembers: null,
+    roundStats: null,
     ...overrides,
   };
 }
