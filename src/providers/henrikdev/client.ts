@@ -7,6 +7,11 @@ const HENRIK_BASE_URL = 'https://api.henrikdev.xyz';
 const REQUEST_TIMEOUT_MS = 8000;
 const RETRYABLE_STATUS = new Set([502, 503, 504]);
 
+export interface HenrikFetchOptions {
+  timeoutMs?: number;
+  retry?: boolean;
+}
+
 function parseRetryAfter(headerValue: string | null): number {
   if (!headerValue) return 60;
   const numeric = Number.parseInt(headerValue, 10);
@@ -20,7 +25,10 @@ async function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-export async function henrikFetchJson(path: string): Promise<unknown> {
+export async function henrikFetchJson(
+  path: string,
+  options?: HenrikFetchOptions,
+): Promise<unknown> {
   const { HENRIK_API_KEY } = getServerEnv();
   if (!HENRIK_API_KEY) {
     throw new ProviderError('UNAUTHORIZED', 'HENRIK_API_KEY não configurada.', {
@@ -29,8 +37,10 @@ export async function henrikFetchJson(path: string): Promise<unknown> {
   }
 
   const url = `${HENRIK_BASE_URL}${path}`;
+  const timeoutMs = options?.timeoutMs ?? REQUEST_TIMEOUT_MS;
+  const maxAttempts = options?.retry === false ? 1 : 2;
 
-  for (let attempt = 0; attempt <= 1; attempt++) {
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
     try {
       const response = await fetch(url, {
         method: 'GET',
@@ -38,7 +48,7 @@ export async function henrikFetchJson(path: string): Promise<unknown> {
           Authorization: HENRIK_API_KEY,
           Accept: 'application/json',
         },
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+        signal: AbortSignal.timeout(timeoutMs),
         cache: 'no-store',
       });
 
@@ -70,7 +80,7 @@ export async function henrikFetchJson(path: string): Promise<unknown> {
         });
       }
 
-      if (RETRYABLE_STATUS.has(response.status) && attempt === 0) {
+      if (RETRYABLE_STATUS.has(response.status) && attempt < maxAttempts - 1) {
         await sleep(300 + Math.floor(Math.random() * 150));
         continue;
       }
@@ -91,7 +101,7 @@ export async function henrikFetchJson(path: string): Promise<unknown> {
         throw new ProviderError('TIMEOUT', 'Tempo limite excedido ao consultar a HenrikDev API.');
       }
 
-      if (attempt === 0) {
+      if (attempt < maxAttempts - 1) {
         await sleep(300 + Math.floor(Math.random() * 150));
         continue;
       }
