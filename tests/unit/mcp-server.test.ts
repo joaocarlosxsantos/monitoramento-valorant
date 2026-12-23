@@ -342,6 +342,7 @@ describe('MCP protocol & route handler', () => {
     }));
     vi.doMock('@/db/repositories/matches.repo', () => ({
       getMatchPlayerStatsSince: vi.fn().mockResolvedValue([freshMatch]),
+      getLatestCompetitiveMatch: vi.fn().mockResolvedValue(null),
       getOldestCompetitiveMatchPlayedAt: vi.fn().mockResolvedValue(new Date('2026-12-01T00:00:00.000Z')),
       upsertMatchesAndStats: vi.fn().mockResolvedValue(undefined),
       getRecentMatchPlayerStats: vi.fn().mockResolvedValue([]),
@@ -431,6 +432,7 @@ describe('MCP protocol & route handler', () => {
     }));
     vi.doMock('@/db/repositories/matches.repo', () => ({
       getMatchPlayerStatsSince: vi.fn().mockResolvedValue([storedMatch]),
+      getLatestCompetitiveMatch: vi.fn().mockResolvedValue(null),
       getOldestCompetitiveMatchPlayedAt: vi.fn().mockResolvedValue(new Date('2026-12-01T00:00:00.000Z')),
       upsertMatchesAndStats: vi.fn().mockResolvedValue(undefined),
       getRecentMatchPlayerStats: vi.fn().mockResolvedValue([]),
@@ -659,6 +661,7 @@ describe('MCP protocol & route handler', () => {
     }));
     vi.doMock('@/db/repositories/matches.repo', () => ({
       getMatchPlayerStatsSince: vi.fn().mockResolvedValue([storedMatch]),
+      getLatestCompetitiveMatch: vi.fn().mockResolvedValue(null),
       getOldestCompetitiveMatchPlayedAt: vi.fn().mockResolvedValue(new Date('2026-12-01T00:00:00.000Z')),
       upsertMatchesAndStats: vi.fn(),
       getRecentMatchPlayerStats: vi.fn().mockResolvedValue([]),
@@ -739,6 +742,7 @@ describe('MCP protocol & route handler', () => {
     }));
     vi.doMock('@/db/repositories/matches.repo', () => ({
       getMatchPlayerStatsSince: vi.fn().mockResolvedValue([]),
+      getLatestCompetitiveMatch: vi.fn().mockResolvedValue(null),
       getOldestCompetitiveMatchPlayedAt: vi.fn().mockResolvedValue(null),
       upsertMatchesAndStats: vi.fn().mockResolvedValue(undefined),
       getRecentMatchPlayerStats: vi.fn().mockResolvedValue([]),
@@ -829,6 +833,7 @@ describe('MCP protocol & route handler', () => {
     }));
     vi.doMock('@/db/repositories/matches.repo', () => ({
       getMatchPlayerStatsSince: vi.fn().mockResolvedValue([]),
+      getLatestCompetitiveMatch: vi.fn().mockResolvedValue(null),
       getOldestCompetitiveMatchPlayedAt: vi.fn().mockResolvedValue(null),
       upsertMatchesAndStats: vi.fn().mockResolvedValue(undefined),
       getRecentMatchPlayerStats: vi.fn().mockResolvedValue([]),
@@ -950,6 +955,7 @@ describe('MCP protocol & route handler', () => {
     }));
     vi.doMock('@/db/repositories/matches.repo', () => ({
       getMatchPlayerStatsSince: vi.fn().mockRejectedValue(new Error('db matches timeout')),
+      getLatestCompetitiveMatch: vi.fn().mockResolvedValue(null),
       getOldestCompetitiveMatchPlayedAt: vi.fn().mockResolvedValue(new Date('2026-12-01T00:00:00.000Z')),
       upsertMatchesAndStats: vi.fn(),
       getRecentMatchPlayerStats: vi.fn().mockResolvedValue([]),
@@ -994,5 +1000,517 @@ describe('MCP protocol & route handler', () => {
     const loggedText = warnSpy.mock.calls.map((c) => c.join(' ')).join('\n');
     expect(loggedText).toContain('db_read_weekly_mmr_events_failed');
     expect(loggedText).toContain('db_read_weekly_matches_failed');
+  });
+});
+
+describe('MCP backfill de lacuna entre sincronizações (fim de semana > 20 partidas)', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-23T10:00:00.000Z')); // 07:00 America/Sao_Paulo
+    vi.resetModules();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    vi.doUnmock('@/providers/factory');
+    vi.doUnmock('@/db/repositories/accounts.repo');
+    vi.doUnmock('@/db/repositories/matches.repo');
+    vi.doUnmock('@/db/repositories/mmr.repo');
+    vi.doUnmock('@/db/repositories/locks.repo');
+    vi.doUnmock('@/db/repositories/snapshots.repo');
+  });
+
+  function makeSeriesMatches(
+    prefix: string,
+    count: number,
+    latestUtcIso: string,
+    stepMinutes = 60,
+  ): MatchPlayerRecord[] {
+    const baseMs = new Date(latestUtcIso).getTime();
+    return Array.from({ length: count }, (_, idx) =>
+      makeStoredMatch(`${prefix}-${idx}`, new Date(baseMs - idx * stepMinutes * 60_000).toISOString()),
+    );
+  }
+
+  it('completa lacuna de fim de semana (>20 partidas) via backfill existente até alcançar a última partida salva', async () => {
+    // Última partida salva na sexta: 2026-12-19T22:00:00Z
+    const fridayAnchor = makeStoredMatch('m-friday-anchor', '2026-12-19T22:00:00.000Z');
+    const previousWeekMatches = [
+      makeStoredMatch('m-prev-1', '2026-12-10T18:00:00.000Z'),
+      makeStoredMatch('m-prev-2', '2026-12-11T18:00:00.000Z'),
+      makeStoredMatch('m-prev-3', '2026-12-12T18:00:00.000Z'),
+    ];
+    // Lote inicial (20 partidas mais recentes: domingo) não alcança sexta
+    const initialBatch = makeSeriesMatches('m-sun', 20, '2026-12-22T22:00:00.000Z', 45);
+    // Backfill start=20 (15 partidas de sábado + âncora de sexta) fecha a lacuna
+    const backfillBatch = [
+      ...makeSeriesMatches('m-sat', 15, '2026-12-21T06:00:00.000Z', 45),
+      fridayAnchor,
+    ];
+
+    const storedInDb: MatchPlayerRecord[] = [...previousWeekMatches, fridayAnchor];
+    const upsertMatchesMock = vi.fn().mockImplementation(async (records: MatchPlayerRecord[]) => {
+      for (const r of records) {
+        if (!storedInDb.some((existing) => existing.matchId === r.matchId)) {
+          storedInDb.push(r);
+        }
+      }
+    });
+
+    const getRecentMatchesMock = vi
+      .fn()
+      .mockImplementation(async (args: { start?: number }) => {
+        if (!args.start) return initialBatch;
+        if (args.start === 20) return backfillBatch;
+        return [];
+      });
+
+    const provider: ValorantDataProvider = {
+      name: 'henrikdev',
+      getAccountByRiotId: vi.fn().mockResolvedValue(makeAccountProfile()),
+      getAccountByPuuid: vi.fn().mockResolvedValue(makeAccountProfile()),
+      getCurrentMmr: vi.fn().mockResolvedValue(makeMmrSnapshot()),
+      getMmrHistory: vi.fn().mockResolvedValue([]),
+      getRecentMatches: getRecentMatchesMock,
+      getStoredMmrHistory: vi.fn().mockResolvedValue([]),
+    };
+
+    const staleAccount = makeDbAccountRow({
+      lastSyncedAt: new Date('2026-12-19T23:00:00.000Z'),
+    });
+
+    vi.doMock('@/providers/factory', () => ({ selectValorantProvider: () => provider }));
+    vi.doMock('@/db/repositories/accounts.repo', () => ({
+      findAccountByLookup: vi.fn().mockResolvedValue(staleAccount),
+      upsertAccount: vi.fn().mockResolvedValue(staleAccount),
+      touchAccountManualSyncAt: vi.fn().mockResolvedValue(undefined),
+    }));
+    vi.doMock('@/db/repositories/matches.repo', () => ({
+      getMatchPlayerStatsSince: vi.fn().mockImplementation(async () => [...storedInDb]),
+      getLatestCompetitiveMatch: vi.fn().mockResolvedValue({
+        matchId: fridayAnchor.matchId,
+        playedAt: new Date(fridayAnchor.startedAt),
+      }),
+      getOldestCompetitiveMatchPlayedAt: vi
+        .fn()
+        .mockResolvedValue(new Date('2026-12-01T00:00:00.000Z')),
+      upsertMatchesAndStats: upsertMatchesMock,
+      getRecentMatchPlayerStats: vi.fn().mockResolvedValue([]),
+      getCompetitiveMatchesWithPartyData: vi.fn().mockResolvedValue([]),
+      getCompetitiveMatchesForAnalytics: vi.fn().mockResolvedValue([]),
+    }));
+    vi.doMock('@/db/repositories/mmr.repo', () => ({
+      getMmrEventsSince: vi.fn().mockResolvedValue([]),
+      upsertMmrEvents: vi.fn().mockResolvedValue(undefined),
+      getRecentMmrEvents: vi.fn().mockResolvedValue([]),
+    }));
+    vi.doMock('@/db/repositories/locks.repo', () => ({
+      acquireDbSyncLock: vi.fn().mockResolvedValue(true),
+      releaseDbSyncLock: vi.fn().mockResolvedValue(undefined),
+      consumeDbRateLimit: vi.fn().mockResolvedValue(null),
+      getDbProviderHealth: vi.fn().mockResolvedValue(null),
+      upsertDbProviderHealth: vi.fn().mockResolvedValue(undefined),
+    }));
+    vi.doMock('@/db/repositories/snapshots.repo', () => ({
+      upsertDailySnapshot: vi.fn().mockResolvedValue(undefined),
+    }));
+
+    const { handleMcpJsonRpcRequest } = await import('@/server/mcp/server');
+    const res = await handleMcpJsonRpcRequest({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: {
+        name: 'valorant_weekly_report',
+        arguments: { region: 'br', name: 'AstraPlayer', tag: 'BR1' },
+      },
+    });
+
+    expect(getRecentMatchesMock).toHaveBeenCalledTimes(2);
+    expect(getRecentMatchesMock).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ start: 20, size: 20, mode: 'competitive' }),
+    );
+    expect(res.kind).toBe('response');
+    if (res.kind === 'response') {
+      const toolResult = (res.body as RpcBody).result as {
+        isError: boolean;
+        structuredContent: {
+          stale: boolean;
+          staleReason: string | null;
+          matches: { totalCount: number };
+          comparison: {
+            sufficientSample: boolean;
+            coverage: { hasHistoryGap: boolean; gapReason: string | null };
+          };
+        };
+      };
+      expect(toolResult.isError).toBe(false);
+      expect(toolResult.structuredContent.stale).toBe(false);
+      expect(toolResult.structuredContent.staleReason).toBeNull();
+      expect(toolResult.structuredContent.comparison.coverage.hasHistoryGap).toBe(false);
+      expect(toolResult.structuredContent.comparison.coverage.gapReason).toBeNull();
+      expect(toolResult.structuredContent.comparison.sufficientSample).toBe(true);
+      // 20 domingo + 15 sábado + 1 âncora sexta = 36 partidas na janela atual
+      expect(toolResult.structuredContent.matches.totalCount).toBe(36);
+    }
+  });
+
+  it('marca janela como incompleta com motivo quando backfill falha ou atinge limite de páginas e mantém aviso no TTL', async () => {
+    const fridayAnchor = makeStoredMatch('m-friday-anchor', '2026-12-19T22:00:00.000Z');
+    const previousWeekMatches = [
+      makeStoredMatch('m-prev-1', '2026-12-10T18:00:00.000Z'),
+      makeStoredMatch('m-prev-2', '2026-12-11T18:00:00.000Z'),
+      makeStoredMatch('m-prev-3', '2026-12-12T18:00:00.000Z'),
+    ];
+    const initialBatch = makeSeriesMatches('m-sun', 20, '2026-12-22T22:00:00.000Z', 30);
+
+    const getRecentMatchesMock = vi
+      .fn()
+      .mockImplementation(async (args: { start?: number }) => {
+        if (!args.start) return initialBatch;
+        throw new ProviderError('RATE_LIMITED', '429 backfill', {
+          statusCode: 429,
+          retryAfterSec: 60,
+        });
+      });
+
+    const provider: ValorantDataProvider = {
+      name: 'henrikdev',
+      getAccountByRiotId: vi.fn().mockResolvedValue(makeAccountProfile()),
+      getAccountByPuuid: vi.fn().mockResolvedValue(makeAccountProfile()),
+      getCurrentMmr: vi.fn().mockResolvedValue(makeMmrSnapshot()),
+      getMmrHistory: vi.fn().mockResolvedValue([]),
+      getRecentMatches: getRecentMatchesMock,
+      getStoredMmrHistory: vi.fn().mockResolvedValue([]),
+    };
+
+    const staleAccount = makeDbAccountRow({
+      lastSyncedAt: new Date('2026-12-19T23:00:00.000Z'),
+    });
+    const findMock = vi.fn().mockResolvedValue(staleAccount);
+
+    vi.doMock('@/providers/factory', () => ({ selectValorantProvider: () => provider }));
+    vi.doMock('@/db/repositories/accounts.repo', () => ({
+      findAccountByLookup: findMock,
+      upsertAccount: vi.fn().mockResolvedValue(staleAccount),
+      touchAccountManualSyncAt: vi.fn().mockResolvedValue(undefined),
+    }));
+    vi.doMock('@/db/repositories/matches.repo', () => ({
+      getMatchPlayerStatsSince: vi
+        .fn()
+        .mockResolvedValue([...initialBatch, fridayAnchor, ...previousWeekMatches]),
+      getLatestCompetitiveMatch: vi.fn().mockResolvedValue({
+        matchId: fridayAnchor.matchId,
+        playedAt: new Date(fridayAnchor.startedAt),
+      }),
+      getOldestCompetitiveMatchPlayedAt: vi
+        .fn()
+        .mockResolvedValue(new Date('2026-12-01T00:00:00.000Z')),
+      upsertMatchesAndStats: vi.fn().mockResolvedValue(undefined),
+      getRecentMatchPlayerStats: vi.fn().mockResolvedValue([]),
+      getCompetitiveMatchesWithPartyData: vi.fn().mockResolvedValue([]),
+      getCompetitiveMatchesForAnalytics: vi.fn().mockResolvedValue([]),
+    }));
+    vi.doMock('@/db/repositories/mmr.repo', () => ({
+      getMmrEventsSince: vi.fn().mockResolvedValue([]),
+      upsertMmrEvents: vi.fn().mockResolvedValue(undefined),
+      getRecentMmrEvents: vi.fn().mockResolvedValue([]),
+    }));
+    vi.doMock('@/db/repositories/locks.repo', () => ({
+      acquireDbSyncLock: vi.fn().mockResolvedValue(true),
+      releaseDbSyncLock: vi.fn().mockResolvedValue(undefined),
+      consumeDbRateLimit: vi.fn().mockResolvedValue(null),
+      getDbProviderHealth: vi.fn().mockResolvedValue(null),
+      upsertDbProviderHealth: vi.fn().mockResolvedValue(undefined),
+    }));
+    vi.doMock('@/db/repositories/snapshots.repo', () => ({
+      upsertDailySnapshot: vi.fn().mockResolvedValue(undefined),
+    }));
+
+    const { handleMcpJsonRpcRequest } = await import('@/server/mcp/server');
+    const first = await handleMcpJsonRpcRequest({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: {
+        name: 'valorant_weekly_report',
+        arguments: { region: 'br', name: 'AstraPlayer', tag: 'BR1' },
+      },
+    });
+
+    expect(first.kind).toBe('response');
+    if (first.kind === 'response') {
+      const toolResult = (first.body as RpcBody).result as {
+        isError: boolean;
+        structuredContent: {
+          stale: boolean;
+          staleReason: string | null;
+          comparison: {
+            sufficientSample: boolean;
+            insufficientSampleReason: string | null;
+            coverage: { hasHistoryGap: boolean; gapReason: string | null };
+            metrics: Record<string, { classification: string }>;
+          };
+        };
+      };
+      expect(toolResult.isError).toBe(false);
+      expect(toolResult.structuredContent.stale).toBe(true);
+      expect(toolResult.structuredContent.staleReason).toContain('Janela incompleta');
+      expect(toolResult.structuredContent.comparison.coverage.hasHistoryGap).toBe(true);
+      expect(toolResult.structuredContent.comparison.sufficientSample).toBe(false);
+      expect(toolResult.structuredContent.comparison.insufficientSampleReason).toContain(
+        'Janela incompleta',
+      );
+      expect(toolResult.structuredContent.comparison.metrics.winRate?.classification).toBe(
+        'amostra insuficiente',
+      );
+    }
+
+    // Segunda chamada 60s depois (conta fresca no TTL) ainda mantém aviso de janela incompleta
+    vi.advanceTimersByTime(60_000);
+    findMock.mockResolvedValue(
+      makeDbAccountRow({ lastSyncedAt: new Date('2026-12-23T10:00:00.000Z') }),
+    );
+    const second = await handleMcpJsonRpcRequest({
+      jsonrpc: '2.0',
+      id: 2,
+      method: 'tools/call',
+      params: {
+        name: 'valorant_weekly_report',
+        arguments: { region: 'br', name: 'AstraPlayer', tag: 'BR1' },
+      },
+    });
+    expect(second.kind).toBe('response');
+    if (second.kind === 'response') {
+      const toolResult = (second.body as RpcBody).result as {
+        isError: boolean;
+        structuredContent: {
+          stale: boolean;
+          comparison: { sufficientSample: boolean; coverage: { hasHistoryGap: boolean } };
+        };
+      };
+      expect(toolResult.isError).toBe(false);
+      expect(toolResult.structuredContent.stale).toBe(true);
+      expect(toolResult.structuredContent.comparison.coverage.hasHistoryGap).toBe(true);
+      expect(toolResult.structuredContent.comparison.sufficientSample).toBe(false);
+    }
+  });
+
+  it('respeita o orçamento de tempo dentro dos 60s e pula backfill quando o sync já consumiu o orçamento', async () => {
+    const fridayAnchor = makeStoredMatch('m-friday-anchor', '2026-12-19T22:00:00.000Z');
+    const initialBatch = makeSeriesMatches('m-sun', 20, '2026-12-22T22:00:00.000Z', 30);
+
+    const getRecentMatchesMock = vi.fn().mockImplementation(async () => {
+      // Simula sync lento que já gastou 41s (acima do orçamento de 40s dentro de maxDuration=60s)
+      vi.advanceTimersByTime(41_000);
+      return initialBatch;
+    });
+
+    const provider: ValorantDataProvider = {
+      name: 'henrikdev',
+      getAccountByRiotId: vi.fn().mockResolvedValue(makeAccountProfile()),
+      getAccountByPuuid: vi.fn().mockResolvedValue(makeAccountProfile()),
+      getCurrentMmr: vi.fn().mockResolvedValue(makeMmrSnapshot()),
+      getMmrHistory: vi.fn().mockResolvedValue([]),
+      getRecentMatches: getRecentMatchesMock,
+      getStoredMmrHistory: vi.fn().mockResolvedValue([]),
+    };
+
+    const staleAccount = makeDbAccountRow({
+      lastSyncedAt: new Date('2026-12-19T23:00:00.000Z'),
+    });
+
+    vi.doMock('@/providers/factory', () => ({ selectValorantProvider: () => provider }));
+    vi.doMock('@/db/repositories/accounts.repo', () => ({
+      findAccountByLookup: vi.fn().mockResolvedValue(staleAccount),
+      upsertAccount: vi.fn().mockResolvedValue(staleAccount),
+      touchAccountManualSyncAt: vi.fn().mockResolvedValue(undefined),
+    }));
+    vi.doMock('@/db/repositories/matches.repo', () => ({
+      getMatchPlayerStatsSince: vi.fn().mockResolvedValue([...initialBatch, fridayAnchor]),
+      getLatestCompetitiveMatch: vi.fn().mockResolvedValue({
+        matchId: fridayAnchor.matchId,
+        playedAt: new Date(fridayAnchor.startedAt),
+      }),
+      getOldestCompetitiveMatchPlayedAt: vi
+        .fn()
+        .mockResolvedValue(new Date('2026-12-01T00:00:00.000Z')),
+      upsertMatchesAndStats: vi.fn().mockResolvedValue(undefined),
+      getRecentMatchPlayerStats: vi.fn().mockResolvedValue([]),
+      getCompetitiveMatchesWithPartyData: vi.fn().mockResolvedValue([]),
+      getCompetitiveMatchesForAnalytics: vi.fn().mockResolvedValue([]),
+    }));
+    vi.doMock('@/db/repositories/mmr.repo', () => ({
+      getMmrEventsSince: vi.fn().mockResolvedValue([]),
+      upsertMmrEvents: vi.fn().mockResolvedValue(undefined),
+      getRecentMmrEvents: vi.fn().mockResolvedValue([]),
+    }));
+    vi.doMock('@/db/repositories/locks.repo', () => ({
+      acquireDbSyncLock: vi.fn().mockResolvedValue(true),
+      releaseDbSyncLock: vi.fn().mockResolvedValue(undefined),
+      consumeDbRateLimit: vi.fn().mockResolvedValue(null),
+      getDbProviderHealth: vi.fn().mockResolvedValue(null),
+      upsertDbProviderHealth: vi.fn().mockResolvedValue(undefined),
+    }));
+    vi.doMock('@/db/repositories/snapshots.repo', () => ({
+      upsertDailySnapshot: vi.fn().mockResolvedValue(undefined),
+    }));
+
+    const { handleMcpJsonRpcRequest } = await import('@/server/mcp/server');
+    const res = await handleMcpJsonRpcRequest({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: {
+        name: 'valorant_weekly_report',
+        arguments: { region: 'br', name: 'AstraPlayer', tag: 'BR1' },
+      },
+    });
+
+    // Apenas 1 chamada ao provider (sync inicial); backfill foi pulado por orçamento
+    expect(getRecentMatchesMock).toHaveBeenCalledTimes(1);
+    expect(res.kind).toBe('response');
+    if (res.kind === 'response') {
+      const toolResult = (res.body as RpcBody).result as {
+        isError: boolean;
+        structuredContent: {
+          stale: boolean;
+          staleReason: string | null;
+          comparison: {
+            sufficientSample: boolean;
+            coverage: { hasHistoryGap: boolean; gapReason: string | null };
+          };
+        };
+      };
+      expect(toolResult.isError).toBe(false);
+      expect(toolResult.structuredContent.stale).toBe(true);
+      expect(toolResult.structuredContent.staleReason).toContain('tempo limite');
+      expect(toolResult.structuredContent.comparison.coverage.hasHistoryGap).toBe(true);
+      expect(toolResult.structuredContent.comparison.sufficientSample).toBe(false);
+    }
+  });
+
+  it('para no teto de 2 páginas extras do backfill (>60 partidas) e não chama backfill quando o lote já alcança a última partida salva', async () => {
+    const fridayAnchor = makeStoredMatch('m-friday-anchor', '2026-12-19T22:00:00.000Z');
+    const page0 = makeSeriesMatches('m-p0', 20, '2026-12-22T22:00:00.000Z', 15);
+    const page1 = makeSeriesMatches('m-p1', 20, '2026-12-22T15:00:00.000Z', 15);
+    const page2 = makeSeriesMatches('m-p2', 20, '2026-12-22T08:00:00.000Z', 15);
+
+    const getRecentMatchesMock = vi
+      .fn()
+      .mockImplementation(async (args: { start?: number }) => {
+        if (!args.start) return page0;
+        if (args.start === 20) return page1;
+        if (args.start === 40) return page2;
+        return [];
+      });
+
+    const provider: ValorantDataProvider = {
+      name: 'henrikdev',
+      getAccountByRiotId: vi.fn().mockResolvedValue(makeAccountProfile()),
+      getAccountByPuuid: vi.fn().mockResolvedValue(makeAccountProfile()),
+      getCurrentMmr: vi.fn().mockResolvedValue(makeMmrSnapshot()),
+      getMmrHistory: vi.fn().mockResolvedValue([]),
+      getRecentMatches: getRecentMatchesMock,
+      getStoredMmrHistory: vi.fn().mockResolvedValue([]),
+    };
+
+    const staleAccount = makeDbAccountRow({
+      lastSyncedAt: new Date('2026-12-19T23:00:00.000Z'),
+    });
+
+    vi.doMock('@/providers/factory', () => ({ selectValorantProvider: () => provider }));
+    vi.doMock('@/db/repositories/accounts.repo', () => ({
+      findAccountByLookup: vi.fn().mockResolvedValue(staleAccount),
+      upsertAccount: vi.fn().mockResolvedValue(staleAccount),
+      touchAccountManualSyncAt: vi.fn().mockResolvedValue(undefined),
+    }));
+    vi.doMock('@/db/repositories/matches.repo', () => ({
+      getMatchPlayerStatsSince: vi.fn().mockResolvedValue([...page0, ...page1, ...page2, fridayAnchor]),
+      getLatestCompetitiveMatch: vi.fn().mockResolvedValue({
+        matchId: fridayAnchor.matchId,
+        playedAt: new Date(fridayAnchor.startedAt),
+      }),
+      getOldestCompetitiveMatchPlayedAt: vi
+        .fn()
+        .mockResolvedValue(new Date('2026-12-01T00:00:00.000Z')),
+      upsertMatchesAndStats: vi.fn().mockResolvedValue(undefined),
+      getRecentMatchPlayerStats: vi.fn().mockResolvedValue([]),
+      getCompetitiveMatchesWithPartyData: vi.fn().mockResolvedValue([]),
+      getCompetitiveMatchesForAnalytics: vi.fn().mockResolvedValue([]),
+    }));
+    vi.doMock('@/db/repositories/mmr.repo', () => ({
+      getMmrEventsSince: vi.fn().mockResolvedValue([]),
+      upsertMmrEvents: vi.fn().mockResolvedValue(undefined),
+      getRecentMmrEvents: vi.fn().mockResolvedValue([]),
+    }));
+    vi.doMock('@/db/repositories/locks.repo', () => ({
+      acquireDbSyncLock: vi.fn().mockResolvedValue(true),
+      releaseDbSyncLock: vi.fn().mockResolvedValue(undefined),
+      consumeDbRateLimit: vi.fn().mockResolvedValue(null),
+      getDbProviderHealth: vi.fn().mockResolvedValue(null),
+      upsertDbProviderHealth: vi.fn().mockResolvedValue(undefined),
+    }));
+    vi.doMock('@/db/repositories/snapshots.repo', () => ({
+      upsertDailySnapshot: vi.fn().mockResolvedValue(undefined),
+    }));
+
+    const { handleMcpJsonRpcRequest } = await import('@/server/mcp/server');
+    const cappedRes = await handleMcpJsonRpcRequest({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: {
+        name: 'valorant_weekly_report',
+        arguments: { region: 'br', name: 'AstraPlayer', tag: 'BR1' },
+      },
+    });
+
+    // 1 sync inicial + 2 páginas de backfill (start=20 e start=40) = 3 chamadas
+    expect(getRecentMatchesMock).toHaveBeenCalledTimes(3);
+    if (cappedRes.kind === 'response') {
+      const toolResult = (cappedRes.body as RpcBody).result as {
+        isError: boolean;
+        structuredContent: {
+          stale: boolean;
+          staleReason: string | null;
+          comparison: { sufficientSample: boolean; coverage: { hasHistoryGap: boolean } };
+        };
+      };
+      expect(toolResult.isError).toBe(false);
+      expect(toolResult.structuredContent.stale).toBe(true);
+      expect(toolResult.structuredContent.staleReason).toContain('limite de páginas');
+      expect(toolResult.structuredContent.comparison.coverage.hasHistoryGap).toBe(true);
+      expect(toolResult.structuredContent.comparison.sufficientSample).toBe(false);
+    }
+
+    // Dia normal: quando o lote inicial já inclui a âncora, não chama backfill e limpa o gap
+    getRecentMatchesMock.mockClear();
+    getRecentMatchesMock.mockResolvedValue([page0[0]!, fridayAnchor]);
+    const normalRes = await handleMcpJsonRpcRequest({
+      jsonrpc: '2.0',
+      id: 2,
+      method: 'tools/call',
+      params: {
+        name: 'valorant_weekly_report',
+        arguments: { region: 'br', name: 'AstraPlayer', tag: 'BR1' },
+      },
+    });
+
+    expect(getRecentMatchesMock).toHaveBeenCalledTimes(1);
+    if (normalRes.kind === 'response') {
+      const toolResult = (normalRes.body as RpcBody).result as {
+        isError: boolean;
+        structuredContent: {
+          stale: boolean;
+          comparison: { coverage: { hasHistoryGap: boolean } };
+        };
+      };
+      expect(toolResult.isError).toBe(false);
+      expect(toolResult.structuredContent.stale).toBe(false);
+      expect(toolResult.structuredContent.comparison.coverage.hasHistoryGap).toBe(false);
+    }
   });
 });

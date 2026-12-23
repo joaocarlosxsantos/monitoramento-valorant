@@ -428,6 +428,8 @@ describe('buildWeeklyReport', () => {
 
     expect(report.comparison.coverage).toEqual({
       previousWindowCovered: true,
+      hasHistoryGap: false,
+      gapReason: null,
       oldestStoredMatchDate: '2026-12-08',
       requiredStartDate: '2026-12-09',
     });
@@ -533,11 +535,53 @@ describe('buildWeeklyReport', () => {
     expect(report.comparison.windows.previous.matchesCount).toBe(3);
     expect(report.comparison.coverage).toEqual({
       previousWindowCovered: false,
+      hasHistoryGap: false,
+      gapReason: null,
       oldestStoredMatchDate: '2026-12-13',
       requiredStartDate: '2026-12-09',
     });
     expect(report.comparison.sufficientSample).toBe(false);
     expect(report.comparison.insufficientSampleReason).toContain('janela anterior');
+    for (const metric of Object.values(report.comparison.metrics)) {
+      expect(metric.classification).toBe('amostra insuficiente');
+    }
+  });
+
+  it('marca amostra insuficiente com motivo quando há lacuna no meio do histórico mesmo com janela anterior coberta', () => {
+    const matches: MatchPlayerRecord[] = [
+      makeMatch('p1', '2026-12-10T18:00:00.000Z'),
+      makeMatch('p2', '2026-12-11T18:00:00.000Z'),
+      makeMatch('p3', '2026-12-12T18:00:00.000Z'),
+      makeMatch('c1', '2026-12-20T18:00:00.000Z'),
+      makeMatch('c2', '2026-12-21T18:00:00.000Z'),
+      makeMatch('c3', '2026-12-22T18:00:00.000Z'),
+    ];
+    const gapReason =
+      'Janela incompleta: falha na API externa ao completar partidas desde a última sincronização.';
+
+    const report = buildWeeklyReport({
+      account: ACCOUNT,
+      mmr: MMR,
+      mmrEvents: [],
+      matches,
+      lastSyncedAt: nowMorningBrt,
+      stale: true,
+      staleReason: gapReason,
+      oldestStoredMatchAt: new Date('2026-12-01T18:00:00.000Z'),
+      historyGapDetected: true,
+      historyGapReason: gapReason,
+      now: nowMorningBrt,
+    });
+
+    expect(report.comparison.coverage).toEqual({
+      previousWindowCovered: true,
+      hasHistoryGap: true,
+      gapReason,
+      oldestStoredMatchDate: '2026-12-01',
+      requiredStartDate: '2026-12-09',
+    });
+    expect(report.comparison.sufficientSample).toBe(false);
+    expect(report.comparison.insufficientSampleReason).toBe(gapReason);
     for (const metric of Object.values(report.comparison.metrics)) {
       expect(metric.classification).toBe('amostra insuficiente');
     }

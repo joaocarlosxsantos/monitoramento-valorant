@@ -129,6 +129,8 @@ export interface WeeklyReportOutput {
     };
     coverage: {
       previousWindowCovered: boolean;
+      hasHistoryGap: boolean;
+      gapReason: string | null;
       oldestStoredMatchDate: string | null;
       requiredStartDate: string;
     };
@@ -155,6 +157,8 @@ export interface BuildWeeklyReportInput {
   staleReason: string | null;
   oldestStoredMatchAt?: Date | null;
   accountTrackedSince?: Date | null;
+  historyGapDetected?: boolean;
+  historyGapReason?: string | null;
   now?: Date;
 }
 
@@ -379,16 +383,23 @@ export function buildWeeklyReport(input: BuildWeeklyReportInput): WeeklyReportOu
     (oldestStoredMatchDate !== null && oldestStoredMatchDate <= previousStartDate) ||
     (trackedSinceDate !== null && trackedSinceDate <= previousStartDate);
 
+  const hasHistoryGap = Boolean(input.historyGapDetected);
+  const gapReason = hasHistoryGap
+    ? (input.historyGapReason ?? 'Lacuna no histórico de partidas competitivas sincronizadas.')
+    : null;
+
   const hasMinMatches =
     currentCombat.matchesCount >= WEEKLY_COMPARISON_MIN_MATCHES &&
     previousCombat.matchesCount >= WEEKLY_COMPARISON_MIN_MATCHES;
 
-  const hasEnoughMatches = hasMinMatches && previousWindowCovered;
+  const hasEnoughMatches = hasMinMatches && previousWindowCovered && !hasHistoryGap;
   const insufficientSampleReason = !hasMinMatches
     ? `Menos de ${WEEKLY_COMPARISON_MIN_MATCHES} partidas válidas em uma das janelas.`
-    : !previousWindowCovered
-      ? 'Histórico armazenado não alcança o início da janela anterior.'
-      : null;
+    : hasHistoryGap
+      ? gapReason
+      : !previousWindowCovered
+        ? 'Histórico armazenado não alcança o início da janela anterior.'
+        : null;
 
   const hasEnoughRoundStats =
     hasEnoughMatches &&
@@ -464,6 +475,8 @@ export function buildWeeklyReport(input: BuildWeeklyReportInput): WeeklyReportOu
       },
       coverage: {
         previousWindowCovered,
+        hasHistoryGap,
+        gapReason,
         oldestStoredMatchDate,
         requiredStartDate: previousStartDate,
       },
