@@ -161,8 +161,15 @@ export function extractMatchRoundStats(
     for (const kill of roundKills) {
       const killerId = normalizeId(kill.killer?.puuid);
       const victimId = normalizeId(kill.victim?.puuid);
+      const killerTeam = normalizeTeam(kill.killer?.team) ?? teamByPuuid.get(killerId) ?? null;
+      const victimTeam = normalizeTeam(kill.victim?.team) ?? teamByPuuid.get(victimId) ?? null;
+      const isEnemyKill =
+        Boolean(killerId) &&
+        Boolean(victimId) &&
+        killerId !== victimId &&
+        !(killerTeam && victimTeam && killerTeam === victimTeam);
 
-      if (killerId === targetId && victimId && victimId !== targetId) {
+      if (isEnemyKill && killerId === targetId && victimTeam !== targetTeam) {
         hasKill = true;
         const weaponName = kill.weapon?.name?.trim() ?? '';
         if (weaponName.length > 0) {
@@ -172,6 +179,8 @@ export function extractMatchRoundStats(
 
       if (
         !hasAssist &&
+        isEnemyKill &&
+        victimTeam !== targetTeam &&
         Array.isArray(kill.assistants) &&
         kill.assistants.some((a) => normalizeId(a.puuid) === targetId)
       ) {

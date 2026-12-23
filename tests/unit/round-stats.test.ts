@@ -272,6 +272,62 @@ describe('extractMatchRoundStats', () => {
     expect(stats?.defuses).toBe(1);
     expect(stats?.weaponKills).toEqual({ Vandal: 2, Sheriff: 1 });
   });
+
+  it('ignora abate de aliado (fogo amigo), suicidio e assistencia em aliado em KAST e weaponKills', () => {
+    const input: RoundStatsMatchInput = {
+      players: PLAYERS,
+      rounds: [
+        { id: 0, winning_team: 'Blue' }, // mata aliado e morre sem trade
+        { id: 1, winning_team: 'Blue' }, // assiste em abate de aliado e morre sem trade
+        { id: 2, winning_team: 'Blue' }, // suicidio
+      ],
+      kills: [
+        // R0: team kill com Vandal + morte sem trade -> nao conta KAST nem weaponKills
+        {
+          round: 0,
+          time_in_round_in_ms: 8_000,
+          killer: { puuid: TARGET, team: 'Red' },
+          victim: { puuid: 'p-red-2', team: 'Red' },
+          weapon: { name: 'Vandal' },
+        },
+        {
+          round: 0,
+          time_in_round_in_ms: 15_000,
+          killer: { puuid: 'p-blue-1', team: 'Blue' },
+          victim: { puuid: TARGET, team: 'Red' },
+        },
+        // R1: assistencia em abate de aliado + morte sem trade -> nao conta KAST
+        {
+          round: 1,
+          time_in_round_in_ms: 8_000,
+          killer: { puuid: 'p-red-3', team: 'Red' },
+          victim: { puuid: 'p-red-4', team: 'Red' },
+          assistants: [{ puuid: TARGET }],
+          weapon: { name: 'Phantom' },
+        },
+        {
+          round: 1,
+          time_in_round_in_ms: 15_000,
+          killer: { puuid: 'p-blue-2', team: 'Blue' },
+          victim: { puuid: TARGET, team: 'Red' },
+        },
+        // R2: suicidio -> nao conta KAST nem weaponKills
+        {
+          round: 2,
+          time_in_round_in_ms: 5_000,
+          killer: { puuid: TARGET, team: 'Red' },
+          victim: { puuid: TARGET, team: 'Red' },
+          weapon: { name: 'Fall' },
+        },
+      ],
+    };
+
+    const stats = extractMatchRoundStats(input, TARGET);
+    expect(stats?.kastRounds).toBe(0);
+    expect(stats?.weaponKills).toEqual({});
+    expect(stats?.firstBloods).toBe(0);
+    expect(stats?.firstDeaths).toBe(2);
+  });
 });
 
 describe('buildRoundStatsSummary', () => {
