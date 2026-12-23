@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { computeDailyRrTimeline } from '@/domain/rr-timeline';
 import { computeTodaySummary } from '@/domain/today-summary';
-import type { MmrEvent } from '@/domain/types';
+import type { MatchPlayerRecord, MmrEvent } from '@/domain/types';
 import { formatWeekdayShortPtBr } from '@/lib/format';
 
 function makeEvent(
@@ -198,6 +198,68 @@ describe('computeDailyRrTimeline', () => {
     expect(rrTimeline.days.find((d) => d.localDate === '2026-12-22')?.rrNet).toBe(6);
     expect(rrTimeline.days.find((d) => d.localDate === '2026-12-23')?.rrNet).toBe(-13);
     expect(rrTimeline.totalRrNet).toBe(-7); // 6 + (-13)
+  });
+
+  it('espelha todaySummary quando há partida hoje sem evento de RR (rrNet 0, 1 jogo)', () => {
+    const now = new Date('2026-12-23T18:00:00.000Z');
+    const todayMatch: MatchPlayerRecord = {
+      matchId: 'match-today-no-rr',
+      puuid: 'puuid-1',
+      region: 'br',
+      platform: 'pc',
+      queueId: 'competitive',
+      queueName: 'Competitive',
+      seasonId: 'act-3',
+      mapId: 'map-1',
+      mapName: 'Ascent',
+      startedAt: '2026-12-23T16:00:00.000Z',
+      durationMs: 2100000,
+      roundsPlayed: 22,
+      teamRedRounds: 9,
+      teamBlueRounds: 13,
+      winningTeam: 'Blue',
+      team: 'Blue',
+      won: true,
+      isDraw: false,
+      isRemake: false,
+      agentId: 'agent-jett',
+      agentName: 'Jett',
+      agentIconUrl: null,
+      tierIdAtMatch: 15,
+      kills: 20,
+      deaths: 14,
+      assists: 5,
+      score: 5200,
+      headshots: 18,
+      bodyshots: 35,
+      legshots: 4,
+      damageDealt: 3100,
+      damageReceived: 2100,
+      roundsWon: 13,
+      roundsLost: 9,
+    };
+
+    const todaySummary = computeTodaySummary({
+      mmrEvents: [],
+      matches: [todayMatch],
+      currentElo: 1400,
+      timezone: 'America/Sao_Paulo',
+      now,
+    });
+    const rrTimeline = computeDailyRrTimeline({
+      mmrEvents: [],
+      todaySummary,
+      timezone: 'America/Sao_Paulo',
+      now,
+    });
+
+    const today = rrTimeline.days.find((d) => d.localDate === '2026-12-23');
+    expect(todaySummary.matchesCount).toBe(1);
+    expect(todaySummary.rrNet).toBe(0);
+    expect(today?.rrNet).toBe(0);
+    expect(today?.matchesCount).toBe(1);
+    expect(rrTimeline.totalRrNet).toBe(0);
+    expect(rrTimeline.totalMatchesCount).toBe(1);
   });
 
   it('formata rótulo do dia da semana em pt-BR em UTC a partir da chave de data', () => {

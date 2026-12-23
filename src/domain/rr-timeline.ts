@@ -5,7 +5,7 @@ export const RR_TIMELINE_DAYS = 7;
 
 export interface ComputeDailyRrTimelineInput {
   mmrEvents: MmrEvent[];
-  todaySummary: Pick<TodaySummary, 'localDate' | 'rrNet'>;
+  todaySummary: Pick<TodaySummary, 'localDate' | 'rrNet' | 'matchesCount'>;
   timezone: string;
   now?: Date;
 }
@@ -34,7 +34,8 @@ function computePastDayRrNet(dayEvents: MmrEvent[]): number {
 /**
  * Builds the rolling 7-day local RR timeline (6 previous local days + today,
  * ordered oldest to newest) plus the 7-day total.
- * Today's net RR reuses `todaySummary.rrNet` so hero, timeline, and total stay consistent.
+ * Today reuses `todaySummary.rrNet` and `todaySummary.matchesCount` so hero,
+ * timeline, and total stay consistent ("—" only when both are 0).
  */
 export function computeDailyRrTimeline(input: ComputeDailyRrTimelineInput): RrDailyTimeline {
   const { mmrEvents, todaySummary, timezone, now = new Date() } = input;
@@ -66,6 +67,16 @@ export function computeDailyRrTimeline(input: ComputeDailyRrTimelineInput): RrDa
 
   const days: DailyRrEntry[] = dateKeys.map((localDate) => {
     const isToday = localDate === todayLocalDate;
+    if (isToday) {
+      const hasTodayActivity = todaySummary.matchesCount > 0 || todaySummary.rrNet !== 0;
+      return {
+        localDate,
+        isToday: true,
+        rrNet: hasTodayActivity ? todaySummary.rrNet : null,
+        matchesCount: todaySummary.matchesCount,
+      };
+    }
+
     const dayEvents = (eventsByDate.get(localDate) ?? []).sort(
       (a, b) => new Date(a.playedAt).getTime() - new Date(b.playedAt).getTime(),
     );
@@ -73,17 +84,16 @@ export function computeDailyRrTimeline(input: ComputeDailyRrTimelineInput): RrDa
     if (dayEvents.length === 0) {
       return {
         localDate,
-        isToday,
+        isToday: false,
         rrNet: null,
         matchesCount: 0,
       };
     }
 
-    const rrNet = isToday ? todaySummary.rrNet : computePastDayRrNet(dayEvents);
     return {
       localDate,
-      isToday,
-      rrNet,
+      isToday: false,
+      rrNet: computePastDayRrNet(dayEvents),
       matchesCount: dayEvents.length,
     };
   });

@@ -1,5 +1,69 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { MmrEvent } from '@/domain/types';
 import { HenrikDevProvider } from '@/providers/henrikdev/provider';
+
+function buildDailyEvents(dates: string[], gamesPerDay: number, deltaPerGame: number): MmrEvent[] {
+  const events: MmrEvent[] = [];
+  let elo = 1200;
+  for (const date of dates) {
+    for (let g = 0; g < gamesPerDay; g++) {
+      elo += deltaPerGame;
+      const hour = 14 + g;
+      events.push({
+        matchId: `m-${date}-${g}`,
+        playedAt: `${date}T${String(hour).padStart(2, '0')}:00:00.000Z`,
+        seasonId: 'act-3',
+        seasonShort: 'e9a3',
+        mapId: 'map-1',
+        mapName: 'Ascent',
+        tierId: 18,
+        tierName: 'Diamond 1',
+        rrAfter: elo % 100,
+        eloAfter: elo,
+        rrDelta: deltaPerGame,
+        refundedRr: 0,
+      });
+    }
+  }
+  return events.sort((a, b) => new Date(b.playedAt).getTime() - new Date(a.playedAt).getTime());
+}
+
+function createInMemoryMmrRepo() {
+  const store = new Map<string, MmrEvent>();
+  const upsertLog: Array<{ count: number; matchIds: string[] }> = [];
+
+  return {
+    store,
+    upsertLog,
+    mock: {
+      upsertMmrEvents: vi.fn(async (puuid: string, events: MmrEvent[]) => {
+        upsertLog.push({ count: events.length, matchIds: events.map((e) => e.matchId) });
+        for (const ev of events) {
+          const key = `${puuid}:${ev.matchId}`;
+          if (!store.has(key)) {
+            store.set(key, ev);
+          }
+        }
+      }),
+      getMmrEventsSince: vi.fn(async (puuid: string, since: Date) => {
+        const prefix = `${puuid}:`;
+        const sinceMs = since.getTime();
+        return Array.from(store.entries())
+          .filter(([k, ev]) => k.startsWith(prefix) && new Date(ev.playedAt).getTime() >= sinceMs)
+          .map(([, ev]) => ev)
+          .sort((a, b) => new Date(b.playedAt).getTime() - new Date(a.playedAt).getTime());
+      }),
+      getRecentMmrEvents: vi.fn(async (puuid: string, limit = 30) => {
+        const prefix = `${puuid}:`;
+        return Array.from(store.entries())
+          .filter(([k]) => k.startsWith(prefix))
+          .map(([, ev]) => ev)
+          .sort((a, b) => new Date(b.playedAt).getTime() - new Date(a.playedAt).getTime())
+          .slice(0, limit);
+      }),
+    },
+  };
+}
 
 describe('Stored MMR History v2 backfill & HenrikDevProvider', () => {
   beforeEach(() => {
@@ -109,14 +173,31 @@ describe('Stored MMR History v2 backfill & HenrikDevProvider', () => {
     expect(circuit.isOpen).toBe(false);
   });
 
-  it('não chama stored-mmr-history quando o histórico atual já cobre a janela de 7 dias', async () => {
+  it('chama stored-mmr-history exatamente 1 vez em todo sync, sempre após gravar o endpoint atual', async () => {
     vi.resetModules();
+    const repo = createInMemoryMmrRepo();
+    vi.doMock('@/db/repositories/mmr.repo', () => repo.mock);
+
     const { MockValorantProvider } = await import('@/providers/mock/provider');
     const { syncPlayerAccount } = await import('@/services/player-sync.service');
 
+    const callOrder: string[] = [];
+    repo.mock.upsertMmrEvents.mockImplementation(async (puuid: string, events: MmrEvent[]) => {
+      callOrder.push(`upsert:${events.length}`);
+      for (const ev of events) {
+        const key = `${puuid}:${ev.matchId}`;
+        if (!repo.store.has(key)) {
+          repo.store.set(key, ev);
+        }
+      }
+    });
+
     const provider = new MockValorantProvider(() => new Date('2026-12-23T18:00:00.000Z'));
-    // MockValorantProvider fixture spans 9 days (> 7 days)
-    const storedSpy = vi.spyOn(provider, 'getStoredMmrHistory');
+    // Even though MockValorantProvider fixture spans 9 days (> 7 days), stored must still run once.
+    const storedSpy = vi.spyOn(provider, 'getStoredMmrHistory').mockImplementation(async () => {
+      callOrder.push('stored');
+      return [];
+    });
 
     const result = await syncPlayerAccount({
       provider,
@@ -128,7 +209,253 @@ describe('Stored MMR History v2 backfill & HenrikDevProvider', () => {
     });
 
     expect(result.status).toBe('synced');
-    expect(storedSpy).not.toHaveBeenCalled();
+    expect(storedSpy).toHaveBeenCalledTimes(1);
+    expect(callOrder[0]?.startsWith('upsert:')).toBe(true);
+    expect(callOrder[1]).toBe('stored');
+
+    vi.doUnmock('@/db/repositories/mmr.repo');
+  });
+
+  it('dois syncs separados por dias não deixam buraco no total da linha do tempo', async () => {
+    vi.resetModules();
+    const repo = createInMemoryMmrRepo();
+    vi.doMock('@/db/repositories/mmr.repo', () => repo.mock);
+
+    const { MockValorantProvider } = await import('@/providers/mock/provider');
+    const { syncPlayerAccount } = await import('@/services/player-sync.service');
+    const { computeDailyRrTimeline } = await import('@/domain/rr-timeline');
+    const { computeTodaySummary } = await import('@/domain/today-summary');
+
+    const allEvents = buildDailyEvents(
+      [
+        '2026-12-17',
+        '2026-12-18',
+        '2026-12-19',
+        '2026-12-20',
+        '2026-12-21',
+        '2026-12-22',
+        '2026-12-23',
+        '2026-12-24',
+        '2026-12-25',
+        '2026-12-26',
+        '2026-12-27',
+      ],
+      5,
+      10,
+    );
+
+    const provider = new MockValorantProvider(() => new Date());
+    const eventsUntil = (cutoffIso: string) =>
+      allEvents.filter((ev) => ev.playedAt <= cutoffIso);
+
+    // Current endpoint returns only the last 10 events (2 days); stored returns up to 100.
+    const currentSpy = vi.spyOn(provider, 'getMmrHistory');
+    const storedSpy = vi.spyOn(provider, 'getStoredMmrHistory');
+
+    // Sync 1: 2026-12-23
+    const day1 = new Date('2026-12-23T20:00:00.000Z');
+    vi.setSystemTime(day1);
+    const availableDay1 = eventsUntil('2026-12-23T23:59:59.000Z');
+    currentSpy.mockResolvedValue(availableDay1.slice(0, 10));
+    storedSpy.mockResolvedValue(availableDay1);
+
+    const sync1 = await syncPlayerAccount({
+      provider,
+      region: 'br',
+      platform: 'pc',
+      name: 'GapPlayer',
+      tag: 'BR1',
+      timezone: 'America/Sao_Paulo',
+    });
+
+    expect(sync1.status).toBe('synced');
+    expect(storedSpy).toHaveBeenCalledTimes(1);
+    const tl1 = computeDailyRrTimeline({
+      mmrEvents: sync1.timelineMmrEvents ?? [],
+      todaySummary: computeTodaySummary({
+        mmrEvents: sync1.timelineMmrEvents ?? [],
+        matches: [],
+        currentElo: availableDay1[0]!.eloAfter,
+        timezone: 'America/Sao_Paulo',
+        now: day1,
+      }),
+      timezone: 'America/Sao_Paulo',
+      now: day1,
+    });
+    expect(tl1.totalRrNet).toBe(350);
+    expect(tl1.totalMatchesCount).toBe(35);
+
+    // Sync 2: 2026-12-27 (4 days later; 24/12 and 25/12 would be a gap without stored backfill)
+    const day2 = new Date('2026-12-27T20:00:00.000Z');
+    vi.setSystemTime(day2);
+    const availableDay2 = eventsUntil('2026-12-27T23:59:59.000Z');
+    currentSpy.mockResolvedValue(availableDay2.slice(0, 10));
+    storedSpy.mockResolvedValue(availableDay2);
+
+    const sync2 = await syncPlayerAccount({
+      provider,
+      region: 'br',
+      platform: 'pc',
+      name: 'GapPlayer',
+      tag: 'BR1',
+      timezone: 'America/Sao_Paulo',
+    });
+
+    expect(sync2.status).toBe('synced');
+    expect(storedSpy).toHaveBeenCalledTimes(2);
+
+    const tl2 = computeDailyRrTimeline({
+      mmrEvents: sync2.timelineMmrEvents ?? [],
+      todaySummary: computeTodaySummary({
+        mmrEvents: sync2.timelineMmrEvents ?? [],
+        matches: [],
+        currentElo: availableDay2[0]!.eloAfter,
+        timezone: 'America/Sao_Paulo',
+        now: day2,
+      }),
+      timezone: 'America/Sao_Paulo',
+      now: day2,
+    });
+
+    expect(tl2.days.find((d) => d.localDate === '2026-12-24')?.rrNet).toBe(50);
+    expect(tl2.days.find((d) => d.localDate === '2026-12-25')?.rrNet).toBe(50);
+    expect(tl2.totalRrNet).toBe(350);
+    expect(tl2.totalMatchesCount).toBe(35);
+
+    vi.doUnmock('@/db/repositories/mmr.repo');
+  });
+
+  it('falha do stored no segundo sync não derruba nem abre circuit breaker, e terceiro sync cura o buraco', async () => {
+    vi.resetModules();
+    const repo = createInMemoryMmrRepo();
+    vi.doMock('@/db/repositories/mmr.repo', () => repo.mock);
+
+    const { MockValorantProvider } = await import('@/providers/mock/provider');
+    const { ProviderError } = await import('@/providers/types');
+    const circuitService = await import('@/services/circuit-breaker.service');
+    const failureSpy = vi.spyOn(circuitService, 'recordProviderFailure');
+    const { syncPlayerAccount } = await import('@/services/player-sync.service');
+    const { computeDailyRrTimeline } = await import('@/domain/rr-timeline');
+    const { computeTodaySummary } = await import('@/domain/today-summary');
+
+    const allEvents = buildDailyEvents(
+      [
+        '2026-12-17',
+        '2026-12-18',
+        '2026-12-19',
+        '2026-12-20',
+        '2026-12-21',
+        '2026-12-22',
+        '2026-12-23',
+        '2026-12-24',
+        '2026-12-25',
+        '2026-12-26',
+        '2026-12-27',
+      ],
+      5,
+      10,
+    );
+
+    const provider = new MockValorantProvider(() => new Date());
+    const eventsUntil = (cutoffIso: string) =>
+      allEvents.filter((ev) => ev.playedAt <= cutoffIso);
+
+    const currentSpy = vi.spyOn(provider, 'getMmrHistory');
+    const storedSpy = vi.spyOn(provider, 'getStoredMmrHistory');
+
+    // Sync 1: 2026-12-23 (ok)
+    const day1 = new Date('2026-12-23T20:00:00.000Z');
+    vi.setSystemTime(day1);
+    const availableDay1 = eventsUntil('2026-12-23T23:59:59.000Z');
+    currentSpy.mockResolvedValue(availableDay1.slice(0, 10));
+    storedSpy.mockResolvedValue(availableDay1);
+
+    const sync1 = await syncPlayerAccount({
+      provider,
+      region: 'br',
+      platform: 'pc',
+      name: 'HealPlayer',
+      tag: 'BR1',
+      timezone: 'America/Sao_Paulo',
+    });
+    expect(sync1.status).toBe('synced');
+    expect(storedSpy).toHaveBeenCalledTimes(1);
+
+    // Sync 2: 2026-12-27 (stored fails; current rows are written; gap remains temporarily)
+    const day2 = new Date('2026-12-27T20:00:00.000Z');
+    vi.setSystemTime(day2);
+    const availableDay2 = eventsUntil('2026-12-27T23:59:59.000Z');
+    currentSpy.mockResolvedValue(availableDay2.slice(0, 10));
+    storedSpy.mockRejectedValueOnce(
+      new ProviderError('UPSTREAM_UNAVAILABLE', '503', { statusCode: 503 }),
+    );
+
+    const sync2 = await syncPlayerAccount({
+      provider,
+      region: 'br',
+      platform: 'pc',
+      name: 'HealPlayer',
+      tag: 'BR1',
+      timezone: 'America/Sao_Paulo',
+    });
+
+    expect(sync2.status).toBe('synced');
+    expect(storedSpy).toHaveBeenCalledTimes(2);
+    expect(failureSpy).not.toHaveBeenCalled();
+    expect((await circuitService.getCircuitStatus(provider.name)).isOpen).toBe(false);
+
+    const tl2 = computeDailyRrTimeline({
+      mmrEvents: sync2.timelineMmrEvents ?? [],
+      todaySummary: computeTodaySummary({
+        mmrEvents: sync2.timelineMmrEvents ?? [],
+        matches: [],
+        currentElo: availableDay2[0]!.eloAfter,
+        timezone: 'America/Sao_Paulo',
+        now: day2,
+      }),
+      timezone: 'America/Sao_Paulo',
+      now: day2,
+    });
+    expect(tl2.days.find((d) => d.localDate === '2026-12-24')?.rrNet).toBeNull();
+    expect(tl2.days.find((d) => d.localDate === '2026-12-25')?.rrNet).toBeNull();
+    expect(tl2.totalRrNet).toBe(250);
+
+    // Sync 3: 2026-12-27 later (stored succeeds and heals the gap)
+    const day2Later = new Date('2026-12-27T20:10:00.000Z');
+    vi.setSystemTime(day2Later);
+    storedSpy.mockResolvedValueOnce(availableDay2);
+
+    const sync3 = await syncPlayerAccount({
+      provider,
+      region: 'br',
+      platform: 'pc',
+      name: 'HealPlayer',
+      tag: 'BR1',
+      timezone: 'America/Sao_Paulo',
+    });
+
+    expect(sync3.status).toBe('synced');
+    expect(storedSpy).toHaveBeenCalledTimes(3);
+
+    const tl3 = computeDailyRrTimeline({
+      mmrEvents: sync3.timelineMmrEvents ?? [],
+      todaySummary: computeTodaySummary({
+        mmrEvents: sync3.timelineMmrEvents ?? [],
+        matches: [],
+        currentElo: availableDay2[0]!.eloAfter,
+        timezone: 'America/Sao_Paulo',
+        now: day2Later,
+      }),
+      timezone: 'America/Sao_Paulo',
+      now: day2Later,
+    });
+
+    expect(tl3.days.find((d) => d.localDate === '2026-12-24')?.rrNet).toBe(50);
+    expect(tl3.days.find((d) => d.localDate === '2026-12-25')?.rrNet).toBe(50);
+    expect(tl3.totalRrNet).toBe(350);
+    expect(tl3.totalMatchesCount).toBe(35);
+
+    vi.doUnmock('@/db/repositories/mmr.repo');
   });
 
   it('deduplica matchId entre mmr-history atual e stored-mmr-history sem contar RR em dobro', async () => {

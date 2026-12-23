@@ -5,12 +5,9 @@ import { acquireDbSyncLock, releaseDbSyncLock } from '@/db/repositories/locks.re
 import { upsertMatchesAndStats } from '@/db/repositories/matches.repo';
 import {
   getMmrEventsSince,
-  hasMmrEventAtOrBefore,
   upsertMmrEvents,
 } from '@/db/repositories/mmr.repo';
 import { upsertDailySnapshot } from '@/db/repositories/snapshots.repo';
-import { RR_TIMELINE_DAYS } from '@/domain/rr-timeline';
-import { getTodayLocalDate, shiftLocalDateKey, toLocalDateKey } from '@/domain/timezone';
 import { computeTodaySummary } from '@/domain/today-summary';
 import type {
   AccountProfile,
@@ -213,12 +210,9 @@ export async function syncPlayerAccount(input: {
       upsertMatchesAndStats(matches).catch(() => {}),
     ]);
 
-    // Backfill older days from Stored MMR History v2 at most once per sync when DB/current history
-    // does not yet cover the rolling 7-day window. Current endpoint rows are always written first.
+    // Backfill older days from Stored MMR History v2 exactly once per sync (best-effort),
+    // always after persisting the current endpoint rows so current data takes precedence.
     const timelineSince = new Date(syncedAt.getTime() - 8 * 24 * 60 * 60 * 1000);
-    const todayLocalDate = getTodayLocalDate(input.timezone, syncedAt);
-    const windowStartDateKey = shiftLocalDateKey(todayLocalDate, -(RR_TIMELINE_DAYS - 1));
-
     const dbWindowEvents = await getMmrEventsSince(account.puuid, timelineSince).catch(() => []);
     const mergedTimelineMap = new Map<string, MmrEvent>();
     for (const ev of mmrEvents) {
@@ -230,14 +224,7 @@ export async function syncPlayerAccount(input: {
       }
     }
 
-    const coversWindowInMemory = Array.from(mergedTimelineMap.values()).some(
-      (ev) => toLocalDateKey(ev.playedAt, input.timezone) <= windowStartDateKey,
-    );
-    const coversWindow =
-      coversWindowInMemory ||
-      (await hasMmrEventAtOrBefore(account.puuid, timelineSince).catch(() => false));
-
-    if (!coversWindow && input.provider.getStoredMmrHistory) {
+    if (input.provider.getStoredMmrHistory) {
       try {
         const storedEvents = await input.provider.getStoredMmrHistory({
           region: account.region,

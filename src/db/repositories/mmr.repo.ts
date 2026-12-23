@@ -1,5 +1,5 @@
 import 'server-only';
-import { and, desc, eq, gte, lte } from 'drizzle-orm';
+import { and, desc, eq, gte } from 'drizzle-orm';
 import type { MmrEvent } from '@/domain/types';
 import { getDb } from '../index';
 import { mmrEvents } from '../schema';
@@ -83,21 +83,4 @@ export async function getMmrEventsSince(puuid: string, since: Date): Promise<Mmr
     .orderBy(desc(mmrEvents.playedAt));
 
   return rows.map(mapRowToMmrEvent);
-}
-
-/**
- * Checks whether the DB already holds at least one MMR event at or before `cutoff`,
- * indicating historical coverage reaches past the rolling timeline window.
- */
-export async function hasMmrEventAtOrBefore(puuid: string, cutoff: Date): Promise<boolean> {
-  const db = getDb();
-  if (!db) return false;
-
-  const rows = await db
-    .select({ id: mmrEvents.id })
-    .from(mmrEvents)
-    .where(and(eq(mmrEvents.puuid, puuid), lte(mmrEvents.playedAt, cutoff)))
-    .limit(1);
-
-  return rows.length > 0;
 }
