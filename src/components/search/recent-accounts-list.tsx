@@ -4,6 +4,7 @@ import { Clock, X } from 'lucide-react';
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { KiboBadge } from '@/components/ui/kibo-primitives';
+import { RankIcon } from '@/components/ui/rank-icon';
 import {
   loadRecentAccounts,
   removeRecentAccount,
@@ -33,22 +34,33 @@ export function RecentAccountsList() {
               key={`${acc.region}:${acc.name}:${acc.tag}`}
               className="group flex items-center justify-between gap-2 rounded-lg border border-white/[0.08] bg-[#121721]/90 px-3.5 py-2.5 transition-colors hover:border-white/20"
             >
-              <Link href={href} className="min-w-0 flex-1">
-                <div className="flex items-center gap-2">
-                  <span className="truncate text-sm font-semibold text-white">
-                    {acc.name}
-                    <span className="font-mono text-slate-400">#{acc.tag}</span>
-                  </span>
-                  <KiboBadge variant="neutral" className="uppercase text-[10px]">
-                    {acc.region}
-                  </KiboBadge>
-                </div>
-                {acc.lastTierName && (
-                  <p className="mt-0.5 text-xs text-slate-400 tabular-nums">
-                    {acc.lastTierName}
-                    {acc.lastRr !== undefined ? ` · ${acc.lastRr} RR` : ''}
-                  </p>
+              <Link href={href} className="flex min-w-0 flex-1 items-center gap-2.5">
+                {acc.lastTierId !== undefined && (
+                  <RankIcon
+                    tierId={acc.lastTierId}
+                    tierName={acc.lastTierName}
+                    size={28}
+                    variant="small"
+                    className="h-7 w-7"
+                  />
                 )}
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-2">
+                    <span className="truncate text-sm font-semibold text-white">
+                      {acc.name}
+                      <span className="font-mono text-slate-400">#{acc.tag}</span>
+                    </span>
+                    <KiboBadge variant="neutral" className="uppercase text-[10px]">
+                      {acc.region}
+                    </KiboBadge>
+                  </div>
+                  {acc.lastTierName && (
+                    <p className="mt-0.5 truncate text-xs text-slate-400 tabular-nums">
+                      {acc.lastTierName}
+                      {acc.lastRr !== undefined ? ` · ${acc.lastRr} RR` : ''}
+                    </p>
+                  )}
+                </div>
               </Link>
               <button
                 type="button"
