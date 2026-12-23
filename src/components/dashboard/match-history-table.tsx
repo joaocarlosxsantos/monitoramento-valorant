@@ -1,5 +1,6 @@
 'use client';
 
+import { ChevronDown, Loader2 } from 'lucide-react';
 import { useState } from 'react';
 import { KiboBadge, KiboCard } from '@/components/ui/kibo-primitives';
 import type { MatchHistoryItem } from '@/domain/types';
@@ -11,7 +12,21 @@ import {
   formatSignedRr,
 } from '@/lib/format';
 
-export function MatchHistoryTable({ matches }: { matches: MatchHistoryItem[] }) {
+export function MatchHistoryTable({
+  matches,
+  hasMore = false,
+  maxLimit = 100,
+  isLoadingMore = false,
+  loadMoreError = null,
+  onLoadMore,
+}: {
+  matches: MatchHistoryItem[];
+  hasMore?: boolean;
+  maxLimit?: number;
+  isLoadingMore?: boolean;
+  loadMoreError?: string | null;
+  onLoadMore?: () => void;
+}) {
   const [onlyToday, setOnlyToday] = useState(false);
 
   const visible = onlyToday ? matches.filter((m) => m.isToday) : matches;
@@ -182,6 +197,42 @@ export function MatchHistoryTable({ matches }: { matches: MatchHistoryItem[] }) 
             </tbody>
           </table>
         </div>
+        {hasMore && onLoadMore ? (
+          <div className="flex flex-col items-center gap-2 border-t border-white/[0.07] px-4 py-4 sm:px-5">
+            {loadMoreError && (
+              <p className="text-xs text-[#FF7B86]" role="alert">
+                {loadMoreError}
+              </p>
+            )}
+            <button
+              type="button"
+              disabled={isLoadingMore}
+              onClick={onLoadMore}
+              className={cn(
+                'inline-flex min-h-11 items-center gap-2 rounded-lg border px-4 py-2 text-xs font-semibold transition-colors',
+                isLoadingMore
+                  ? 'cursor-not-allowed border-white/10 bg-white/[0.03] text-slate-400'
+                  : 'cursor-pointer border-white/15 bg-white/[0.05] text-slate-100 hover:bg-white/[0.1]',
+              )}
+            >
+              {isLoadingMore ? (
+                <>
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  Carregando...
+                </>
+              ) : (
+                <>
+                  <ChevronDown className="h-3.5 w-3.5" />
+                  Carregar mais partidas
+                </>
+              )}
+            </button>
+          </div>
+        ) : !hasMore && matches.length >= maxLimit ? (
+          <div className="border-t border-white/[0.07] px-4 py-3 text-center text-xs text-slate-400 sm:px-5">
+            Limite máximo de {maxLimit} partidas exibido.
+          </div>
+        ) : null}
         </>
       )}
     </KiboCard>

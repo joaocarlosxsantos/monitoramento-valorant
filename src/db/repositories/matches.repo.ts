@@ -1,5 +1,5 @@
 import 'server-only';
-import { and, desc, eq, isNotNull, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, isNotNull, sql } from 'drizzle-orm';
 import type { MatchPlayerRecord, PartyMember, Platform, QueueFilter, Region } from '@/domain/types';
 import { getDb } from '../index';
 import { matches, matchPlayerStats, type MatchPlayerStatsRow } from '../schema';
@@ -179,6 +179,37 @@ export async function getRecentMatchPlayerStats(input: {
     .where(condition)
     .orderBy(desc(matchPlayerStats.playedAt))
     .limit(input.limit);
+
+  return rows.map((row) => mapStatsRowToRecord(row, input.region, input.platform));
+}
+
+export async function getMatchPlayerStatsSince(input: {
+  puuid: string;
+  region: Region;
+  platform: Platform;
+  queue: QueueFilter;
+  since: Date;
+}): Promise<MatchPlayerRecord[]> {
+  const db = getDb();
+  if (!db) return [];
+
+  const condition =
+    input.queue === 'competitive'
+      ? and(
+          eq(matchPlayerStats.puuid, input.puuid),
+          eq(matchPlayerStats.queueId, 'competitive'),
+          gte(matchPlayerStats.playedAt, input.since),
+        )
+      : and(
+          eq(matchPlayerStats.puuid, input.puuid),
+          gte(matchPlayerStats.playedAt, input.since),
+        );
+
+  const rows = await db
+    .select()
+    .from(matchPlayerStats)
+    .where(condition)
+    .orderBy(desc(matchPlayerStats.playedAt));
 
   return rows.map((row) => mapStatsRowToRecord(row, input.region, input.platform));
 }

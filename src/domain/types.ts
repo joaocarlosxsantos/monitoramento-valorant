@@ -253,6 +253,12 @@ export interface RrDailyTimeline {
   totalMatchesCount: number;
 }
 
+export interface MatchesPagination {
+  limit: number;
+  maxLimit: number;
+  hasMore: boolean;
+}
+
 export interface PlayerDashboardResponse {
   meta: DashboardMeta;
   account: AccountProfile;
@@ -265,4 +271,5 @@ export interface PlayerDashboardResponse {
   maps: MapPerformance[];
   partyStats: PartyStatsSummary;
   recentMatches: MatchHistoryItem[];
+  matchesPagination: MatchesPagination;
 }

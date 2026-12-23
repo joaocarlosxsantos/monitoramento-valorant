@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => ({
   findAccountByLookup: vi.fn(),
   touchAccountManualSyncAt: vi.fn().mockResolvedValue(undefined),
   getRecentMatchPlayerStats: vi.fn(),
+  getMatchPlayerStatsSince: vi.fn().mockResolvedValue([]),
   getCompetitiveMatchesWithPartyData: vi.fn(),
   getRecentMmrEvents: vi.fn(),
   getMmrEventsSince: vi.fn(),
@@ -27,6 +28,7 @@ vi.mock('@/db/repositories/accounts.repo', () => ({
 
 vi.mock('@/db/repositories/matches.repo', () => ({
   getRecentMatchPlayerStats: mocks.getRecentMatchPlayerStats,
+  getMatchPlayerStatsSince: mocks.getMatchPlayerStatsSince,
   getCompetitiveMatchesWithPartyData: mocks.getCompetitiveMatchesWithPartyData,
   upsertMatchesAndStats: mocks.upsertMatchesAndStats,
 }));
