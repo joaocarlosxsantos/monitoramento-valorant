@@ -20,6 +20,7 @@ import {
 import { computeCombatMetrics, computeStreak, isRemakeMatch } from '@/domain/metrics';
 import { aggregatePartyStats } from '@/domain/party-stats';
 import { buildRankSummary } from '@/domain/ranks';
+import { buildRoundStatsSummary } from '@/domain/round-stats';
 import { computeDailyRrTimeline } from '@/domain/rr-timeline';
 import { buildTimePerformanceSummary } from '@/domain/time-performance';
 import { computeTodaySummary } from '@/domain/today-summary';
@@ -191,6 +192,10 @@ function assembleDashboardDto(input: {
     input.timezone,
     mergedMmrEvents,
   );
+  const roundStats = buildRoundStatsSummary(
+    input.analyticsMatches ?? input.matches,
+    mergedMmrEvents,
+  );
   const recentMatches = buildMatchHistoryItems(windowedMatches, mergedMmrEvents, input.timezone, now);
   const hasMore =
     input.limit < MAX_MATCHES_LIMIT &&
@@ -223,6 +228,7 @@ function assembleDashboardDto(input: {
     maps,
     partyStats,
     timePerformance,
+    roundStats,
     recentMatches,
     matchesPagination: {
       limit: input.limit,

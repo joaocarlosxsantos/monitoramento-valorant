@@ -128,6 +128,7 @@ function makeMatch(index: number, startedAtIso: string): MatchPlayerRecord {
     roundsWon: won ? 13 : 7,
     roundsLost: won ? 7 : 13,
     partyMembers: [],
+    roundStats: null,
   };
 }
 

@@ -52,6 +52,7 @@ function makeRecord(overrides: Partial<MatchPlayerRecord> = {}): MatchPlayerReco
     roundsWon: 13,
     roundsLost: 7,
     partyMembers: [],
+    roundStats: null,
     ...overrides,
   };
 }
@@ -397,13 +398,16 @@ describe('matches.repo upsertMatchesAndStats & deduplicação', () => {
     // Lote deduplicado antes do INSERT
     expect(statsValuesArg).toHaveLength(2);
     expect(statsConflictConfig).not.toBeNull();
-    // Altera SOMENTE partyMembers
-    expect(Object.keys(statsConflictConfig!.set)).toEqual(['partyMembers']);
+    // Altera SOMENTE partyMembers e roundStats
+    expect(Object.keys(statsConflictConfig!.set)).toEqual(['partyMembers', 'roundStats']);
 
     // Inspeciona o SQL compilado pelo PgDialect do Drizzle
     const dialect = new PgDialect();
-    const compiled = dialect.sqlToQuery(statsConflictConfig!.set.partyMembers as never);
-    expect(compiled.sql).toBe('COALESCE("match_player_stats"."party_members", excluded.party_members)');
-    expect(compiled.params).toEqual([]);
+    const compiledParty = dialect.sqlToQuery(statsConflictConfig!.set.partyMembers as never);
+    expect(compiledParty.sql).toBe('COALESCE("match_player_stats"."party_members", excluded.party_members)');
+    expect(compiledParty.params).toEqual([]);
+    const compiledRoundStats = dialect.sqlToQuery(statsConflictConfig!.set.roundStats as never);
+    expect(compiledRoundStats.sql).toBe('COALESCE("match_player_stats"."round_stats", excluded.round_stats)');
+    expect(compiledRoundStats.params).toEqual([]);
   });
 });

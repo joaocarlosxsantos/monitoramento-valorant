@@ -128,6 +128,7 @@ function makeMatch(index: number, startedAtIso: string, overrides?: Partial<Matc
     roundsWon: won ? 13 : 7,
     roundsLost: won ? 7 : 13,
     partyMembers: [],
+    roundStats: null,
     ...overrides,
   };
 }

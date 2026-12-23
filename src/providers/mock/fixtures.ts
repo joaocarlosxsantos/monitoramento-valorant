@@ -1,6 +1,7 @@
 import type {
   AccountProfile,
   MatchPlayerRecord,
+  MatchRoundStats,
   MmrEvent,
   MmrSnapshot,
   PartyMember,
@@ -486,6 +487,35 @@ export function buildDemoAccount(input: {
   };
 }
 
+function buildDemoRoundStats(seed: FixtureMatchSeed, roundsPlayed: number): MatchRoundStats {
+  const vandalKills = Math.max(1, Math.round(seed.kills * 0.52));
+  const phantomKills = Math.max(1, Math.round(seed.kills * 0.2));
+  const sheriffKills = Math.max(1, Math.round(seed.kills * 0.12));
+  const ghostKills = Math.max(1, Math.round(seed.kills * 0.08));
+  const remaining = Math.max(0, seed.kills - vandalKills - phantomKills - sheriffKills - ghostKills);
+  const weaponKills: Record<string, number> = {
+    Vandal: vandalKills,
+    Phantom: phantomKills,
+    Sheriff: sheriffKills,
+    Ghost: ghostKills,
+  };
+  if (remaining > 0) {
+    weaponKills.Operator = remaining;
+  }
+
+  return {
+    roundsCount: roundsPlayed,
+    firstBloods: seed.won ? 3 : 2,
+    firstDeaths: seed.won ? 2 : 3,
+    kastRounds: Math.min(roundsPlayed, Math.max(1, Math.round(roundsPlayed * (seed.won ? 0.76 : 0.64)))),
+    clutchesWon: seed.won ? 1 : 0,
+    clutchesAttempted: seed.won ? 2 : 1,
+    plants: seed.agentName === 'Omen' || seed.agentName === 'Clove' ? 3 : 1,
+    defuses: seed.won ? 1 : 0,
+    weaponKills,
+  };
+}
+
 export function buildDemoDataset(
   account: AccountProfile,
   now: Date = new Date(),
@@ -557,6 +587,7 @@ export function buildDemoDataset(
       roundsWon: seed.roundsWon,
       roundsLost: seed.roundsLost,
       partyMembers: DEMO_PARTY_BY_SEED[seed.id] ?? [],
+      roundStats: buildDemoRoundStats(seed, roundsPlayed),
     });
 
     // Step backward in time for previous match ELO
