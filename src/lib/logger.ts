@@ -27,6 +27,34 @@ function sanitizeValue(value: unknown, depth = 0): unknown {
 
 export type LogLevel = 'info' | 'warn' | 'error';
 
+function readStringCode(value: unknown): string | null {
+  if (typeof value === 'object' && value !== null && 'code' in value) {
+    const code = (value as { code?: unknown }).code;
+    if (typeof code === 'string' && code.length > 0) {
+      return code;
+    }
+  }
+  return null;
+}
+
+/**
+ * Extrai apenas nome e código (direto ou em `cause.code`) de erros de banco,
+ * sem nunca incluir `message`, `cause` completo ou query SQL (evita vazar dados de terceiros).
+ */
+export function extractSafeDbErrorMeta(err: unknown): {
+  errorName: string;
+  pgCode: string | null;
+} {
+  const errorName = err instanceof Error ? err.name : 'UnknownError';
+  let pgCode = readStringCode(err);
+
+  if (!pgCode && typeof err === 'object' && err !== null && 'cause' in err) {
+    pgCode = readStringCode((err as { cause?: unknown }).cause);
+  }
+
+  return { errorName, pgCode };
+}
+
 export function logEvent(level: LogLevel, event: string, meta?: Record<string, unknown>): void {
   const payload = {
     ts: new Date().toISOString(),

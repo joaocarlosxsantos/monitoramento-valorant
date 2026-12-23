@@ -28,7 +28,7 @@ export default function PrivacidadePage() {
         <section className="space-y-1.5">
           <h2 className="text-base font-semibold text-white">2. Armazenamento local e cache</h2>
           <p>
-            Suas contas recentes são salvas somente no <code className="font-mono text-slate-200">localStorage</code> do seu navegador e podem ser removidas a qualquer momento. No servidor, dados de partidas — incluindo os Riot IDs (Nome#TAG) de companheiros de grupo nas partidas competitivas — podem ser armazenados no banco de dados e exibidos na seção de desempenho em grupo (duos, trios e squads) para reduzir latência e proteger limites da API.
+            Suas contas recentes são salvas somente no <code className="font-mono text-slate-200">localStorage</code> do seu navegador e podem ser removidas a qualquer momento. No servidor, dados de partidas — incluindo o identificador (<code className="font-mono text-slate-200">puuid</code>) e o Riot ID (Nome#TAG) de companheiros de grupo nas partidas competitivas — podem ser armazenados no banco de dados para reduzir latência, proteger limites da API e calcular o desempenho em grupo (duos, trios e squads), exibindo apenas o Riot ID na interface.
           </p>
         </section>
 

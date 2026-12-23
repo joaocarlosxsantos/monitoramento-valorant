@@ -32,6 +32,7 @@ import type {
 import { normalizeRiotPart } from '@/domain/validators';
 import { getServerEnv } from '@/lib/env';
 import { AppError } from '@/lib/errors';
+import { extractSafeDbErrorMeta, logEvent } from '@/lib/logger';
 import { selectValorantProvider } from '@/providers/factory';
 import {
   getManualSyncCooldownRemaining,
@@ -219,13 +220,25 @@ export async function getPlayerDashboard(input: {
         platform,
         queue: input.queue,
         limit: Math.max(input.limit, 20),
-      }).catch(() => []),
+      }).catch((err) => {
+        logEvent('warn', 'db_read_recent_matches_failed', {
+          source: 'dashboard',
+          ...extractSafeDbErrorMeta(err),
+        });
+        return [];
+      }),
       getCompetitiveMatchesWithPartyData({
         puuid: dbAccount.puuid,
         region: dbAccount.region as Region,
         platform,
         limit: PARTY_STATS_MATCH_LIMIT,
-      }).catch(() => []),
+      }).catch((err) => {
+        logEvent('warn', 'db_read_party_matches_failed', {
+          source: 'dashboard',
+          ...extractSafeDbErrorMeta(err),
+        });
+        return [];
+      }),
     ]);
 
     const lastSyncedMs = dbAccount.lastSyncedAt ? dbAccount.lastSyncedAt.getTime() : 0;
@@ -445,7 +458,13 @@ export async function forceSyncPlayerDashboard(input: {
           region: synced.account.region,
           platform,
           limit: PARTY_STATS_MATCH_LIMIT,
-        }).catch(() => [])
+        }).catch((err) => {
+          logEvent('warn', 'db_read_party_matches_failed', {
+            source: 'force_sync',
+            ...extractSafeDbErrorMeta(err),
+          });
+          return [];
+        })
       : [];
     const partyMatches = dbPartyMatches.length > 0 ? dbPartyMatches : syncedMatches;
 
@@ -489,13 +508,25 @@ export async function forceSyncPlayerDashboard(input: {
           platform,
           queue: 'competitive',
           limit: Math.max(input.limit, 20),
-        }).catch(() => []),
+        }).catch((err) => {
+          logEvent('warn', 'db_read_recent_matches_failed', {
+            source: 'force_sync_fallback',
+            ...extractSafeDbErrorMeta(err),
+          });
+          return [];
+        }),
         getCompetitiveMatchesWithPartyData({
           puuid: dbAccount.puuid,
           region: dbAccount.region as Region,
           platform,
           limit: PARTY_STATS_MATCH_LIMIT,
-        }).catch(() => []),
+        }).catch((err) => {
+          logEvent('warn', 'db_read_party_matches_failed', {
+            source: 'force_sync_fallback',
+            ...extractSafeDbErrorMeta(err),
+          });
+          return [];
+        }),
       ]);
 
       return {

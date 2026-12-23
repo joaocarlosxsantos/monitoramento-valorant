@@ -20,7 +20,7 @@ import type {
 import { normalizeRiotPart } from '@/domain/validators';
 import { getServerEnv } from '@/lib/env';
 import { AppError } from '@/lib/errors';
-import { logEvent } from '@/lib/logger';
+import { extractSafeDbErrorMeta, logEvent } from '@/lib/logger';
 import { ProviderError, type ValorantDataProvider } from '@/providers/types';
 import {
   getCircuitStatus,
@@ -208,14 +208,9 @@ export async function syncPlayerAccount(input: {
     await Promise.all([
       upsertMmrEvents(account.puuid, mmrEvents, input.provider.name).catch(() => {}),
       upsertMatchesAndStats(matches).catch((err) => {
-        const pgCode =
-          typeof err === 'object' && err !== null && 'code' in err && typeof err.code === 'string'
-            ? err.code
-            : null;
         logEvent('warn', 'db_upsert_matches_failed', {
           count: matches.length,
-          errorName: err instanceof Error ? err.name : 'UnknownError',
-          pgCode,
+          ...extractSafeDbErrorMeta(err),
         });
       }),
     ]);
