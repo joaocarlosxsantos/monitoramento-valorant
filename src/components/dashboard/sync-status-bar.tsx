@@ -2,6 +2,7 @@
 
 import { Award, Clock, Globe, RefreshCw } from 'lucide-react';
 import { KiboBadge, KiboCard } from '@/components/ui/kibo-primitives';
+import { PlayerCardAvatar, PlayerCardBanner } from '@/components/ui/player-card-media';
 import type { AccountProfile, DashboardMeta, RankSummary } from '@/domain/types';
 import { cn, formatRelativeTimePtBr } from '@/lib/format';
 
@@ -23,44 +24,50 @@ export function SyncStatusBar({
   const disabled = isSyncing || cooldownSec > 0;
 
   return (
-    <KiboCard className="p-4 sm:p-5">
-      <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+    <KiboCard className="relative overflow-hidden p-4 sm:p-5">
+      <PlayerCardBanner cardWideUrl={account.cardWideUrl} />
+
+      <div className="relative z-10 flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
         {/* Player identity */}
-        <div className="flex items-center gap-3.5">
-          <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-[#FF4655]/30 bg-gradient-to-br from-[#FF4655]/25 to-[#181F2C] font-mono text-lg font-extrabold text-white">
-            {account.gameName.slice(0, 2).toUpperCase()}
-          </div>
+        <div className="flex min-w-0 items-center gap-3.5">
+          <PlayerCardAvatar
+            cardSmallUrl={account.cardSmallUrl}
+            gameName={account.gameName}
+          />
 
           <div className="min-w-0 space-y-1">
             <div className="flex flex-wrap items-center gap-2">
-              <h1 className="truncate text-xl font-extrabold tracking-tight text-white sm:text-2xl">
+              <h1 className="truncate text-xl font-extrabold tracking-tight text-white drop-shadow-sm sm:text-2xl">
                 {account.gameName}
-                <span className="font-mono font-semibold text-slate-400">#{account.tagLine}</span>
+                <span className="font-mono font-semibold text-slate-300">#{account.tagLine}</span>
               </h1>
-              <KiboBadge variant="neutral" className="uppercase">
+              <KiboBadge variant="neutral" className="bg-[#0E131C]/65 uppercase backdrop-blur-[2px]">
                 {account.region}
               </KiboBadge>
               {account.accountLevel !== null && (
-                <KiboBadge variant="neutral" className="font-mono tabular-nums">
+                <KiboBadge
+                  variant="neutral"
+                  className="bg-[#0E131C]/65 font-mono tabular-nums backdrop-blur-[2px]"
+                >
                   Nv. {account.accountLevel}
                 </KiboBadge>
               )}
             </div>
 
-            <div className="flex flex-wrap items-center gap-3 text-xs text-slate-400">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-300">
               {rank.peakTierName && (
-                <span className="inline-flex items-center gap-1 text-slate-300">
-                  <Award className="h-3.5 w-3.5 text-amber-400" />
+                <span className="inline-flex items-center gap-1 text-slate-200">
+                  <Award className="h-3.5 w-3.5 shrink-0 text-amber-400" />
                   Peak: <strong className="text-white">{rank.peakTierName}</strong>
                   {rank.peakSeasonShort ? ` (${rank.peakSeasonShort.toUpperCase()})` : ''}
                 </span>
               )}
               <span className="inline-flex items-center gap-1">
-                <Globe className="h-3.5 w-3.5 text-slate-500" />
-                Fuso: <span className="font-mono text-slate-300">{meta.timezone}</span>
+                <Globe className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                Fuso: <span className="font-mono text-slate-200">{meta.timezone}</span>
               </span>
               <span className="inline-flex items-center gap-1">
-                <Clock className="h-3.5 w-3.5 text-slate-500" />
+                <Clock className="h-3.5 w-3.5 shrink-0 text-slate-400" />
                 Atualizado {formatRelativeTimePtBr(meta.lastSyncedAt)}
               </span>
             </div>
@@ -68,7 +75,7 @@ export function SyncStatusBar({
         </div>
 
         {/* Refresh button with cooldown */}
-        <div className="flex items-center gap-3">
+        <div className="flex shrink-0 items-center gap-3">
           <button
             type="button"
             disabled={disabled}
@@ -76,7 +83,7 @@ export function SyncStatusBar({
             className={cn(
               'inline-flex h-11 cursor-pointer items-center justify-center gap-2 rounded-lg border px-4 text-sm font-semibold transition-all tabular-nums',
               disabled
-                ? 'cursor-not-allowed border-white/10 bg-white/[0.04] text-slate-400'
+                ? 'cursor-not-allowed border-white/15 bg-[#0E131C]/70 text-slate-300 backdrop-blur-[2px]'
                 : 'border-[#FF4655]/50 bg-[#FF4655] text-white shadow-md shadow-[#FF4655]/25 hover:bg-[#ff5a68]',
             )}
           >
