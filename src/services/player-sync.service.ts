@@ -42,13 +42,29 @@ export interface SyncExecutionResult {
   isPartial?: boolean;
 }
 
+export function recordManualSyncTimestamp(
+  keys: string | string[],
+  at: Date = new Date(),
+): void {
+  const ts = at.getTime();
+  const list = Array.isArray(keys) ? keys : [keys];
+  for (const key of list) {
+    if (key) manualSyncTimestamps.set(key, ts);
+  }
+}
+
 export function getManualSyncCooldownRemaining(
-  puuidOrKey: string,
+  puuidOrKeys: string | string[],
   lastManualSyncAtDb: Date | null,
 ): number {
   const { SYNC_MANUAL_COOLDOWN_SECONDS } = getServerEnv();
   const nowMs = Date.now();
-  const memTs = manualSyncTimestamps.get(puuidOrKey) ?? 0;
+  const keys = Array.isArray(puuidOrKeys) ? puuidOrKeys : [puuidOrKeys];
+  let memTs = 0;
+  for (const key of keys) {
+    const ts = manualSyncTimestamps.get(key) ?? 0;
+    if (ts > memTs) memTs = ts;
+  }
   const dbTs = lastManualSyncAtDb ? lastManualSyncAtDb.getTime() : 0;
   const lastTs = Math.max(memTs, dbTs);
 
@@ -59,10 +75,10 @@ export function getManualSyncCooldownRemaining(
 }
 
 export function getNextManualSyncIso(
-  puuidOrKey: string,
+  puuidOrKeys: string | string[],
   lastManualSyncAtDb: Date | null,
 ): string | null {
-  const remaining = getManualSyncCooldownRemaining(puuidOrKey, lastManualSyncAtDb);
+  const remaining = getManualSyncCooldownRemaining(puuidOrKeys, lastManualSyncAtDb);
   if (remaining <= 0) return null;
   return new Date(Date.now() + remaining * 1000).toISOString();
 }
@@ -282,10 +298,12 @@ export async function syncPlayerAccount(input: {
     }
 
     if (input.isManualSync) {
-      manualSyncTimestamps.set(account.puuid, syncedAt.getTime());
-      manualSyncTimestamps.set(
-        `${normalizeRiotPart(account.gameName)}:${normalizeRiotPart(account.tagLine)}`,
-        syncedAt.getTime(),
+      recordManualSyncTimestamp(
+        [
+          account.puuid,
+          `${normalizeRiotPart(account.gameName)}:${normalizeRiotPart(account.tagLine)}`,
+        ],
+        syncedAt,
       );
     }
 

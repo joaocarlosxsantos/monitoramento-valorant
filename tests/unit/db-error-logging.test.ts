@@ -3,6 +3,7 @@ import { extractSafeDbErrorMeta } from '@/lib/logger';
 
 const mocks = vi.hoisted(() => ({
   findAccountByLookup: vi.fn(),
+  touchAccountManualSyncAt: vi.fn().mockResolvedValue(undefined),
   getRecentMatchPlayerStats: vi.fn(),
   getCompetitiveMatchesWithPartyData: vi.fn(),
   getRecentMmrEvents: vi.fn(),
@@ -20,6 +21,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('@/db/repositories/accounts.repo', () => ({
   findAccountByLookup: mocks.findAccountByLookup,
+  touchAccountManualSyncAt: mocks.touchAccountManualSyncAt,
   upsertAccount: mocks.upsertAccount,
 }));
 

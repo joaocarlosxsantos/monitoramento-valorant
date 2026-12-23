@@ -1,5 +1,8 @@
 import 'server-only';
-import { findAccountByLookup } from '@/db/repositories/accounts.repo';
+import {
+  findAccountByLookup,
+  touchAccountManualSyncAt,
+} from '@/db/repositories/accounts.repo';
 import {
   getCompetitiveMatchesWithPartyData,
   getRecentMatchPlayerStats,
@@ -34,10 +37,12 @@ import { getServerEnv } from '@/lib/env';
 import { AppError } from '@/lib/errors';
 import { extractSafeDbErrorMeta, logEvent } from '@/lib/logger';
 import { selectValorantProvider } from '@/providers/factory';
+import { ProviderError } from '@/providers/types';
 import {
   getManualSyncCooldownRemaining,
   getNextManualSyncIso,
   mapProviderErrorToAppError,
+  recordManualSyncTimestamp,
   syncPlayerAccount,
 } from './player-sync.service';
 import { enforceRateLimit } from './rate-limit.service';
@@ -52,6 +57,7 @@ interface MemoryCacheEntry {
   timelineMmrEvents: MmrEvent[];
   matches: MatchPlayerRecord[];
   syncedAt: Date;
+  lastManualSyncAt: Date | null;
 }
 
 function mergeMmrEvents(primary: MmrEvent[], extra?: MmrEvent[]): MmrEvent[] {
@@ -161,7 +167,10 @@ function assembleDashboardDto(input: {
       dataSource: input.dataSource,
       syncStatus: input.syncStatus,
       lastSyncedAt: input.lastSyncedAt ? input.lastSyncedAt.toISOString() : null,
-      nextManualSyncAt: getNextManualSyncIso(input.account.puuid, input.lastManualSyncAt),
+      nextManualSyncAt: getNextManualSyncIso(
+        [input.account.puuid, cacheKey(input.account.gameName, input.account.tagLine)],
+        input.lastManualSyncAt,
+      ),
       timezone: input.timezone,
       canonicalRegion: input.account.region,
       staleReason: input.staleReason,
@@ -196,6 +205,7 @@ export async function getPlayerDashboard(input: {
   queue: QueueFilter;
   limit: number;
   clientIp?: string;
+  allowRevalidate?: boolean;
 }): Promise<DashboardResultWithRevalidate> {
   const provider = selectValorantProvider();
 
@@ -261,7 +271,7 @@ export async function getPlayerDashboard(input: {
       staleReason: null,
     });
 
-    if (isFresh) {
+    if (isFresh || !input.allowRevalidate) {
       return { dto };
     }
 
@@ -285,27 +295,58 @@ export async function getPlayerDashboard(input: {
   // 2. Check in-memory cache (protects HenrikDev quota when DB is not configured)
   const memKey = cacheKey(input.name, input.tag);
   const memCached = memoryDashboardCache.get(memKey);
-  if (memCached && Date.now() - memCached.syncedAt.getTime() < SYNC_FRESH_TTL_SECONDS * 1000) {
+  if (memCached) {
+    const isFresh = Date.now() - memCached.syncedAt.getTime() < SYNC_FRESH_TTL_SECONDS * 1000;
+    const dto = assembleDashboardDto({
+      account: memCached.account,
+      mmr: memCached.mmr,
+      mmrEvents: memCached.mmrEvents,
+      timelineMmrEvents: memCached.timelineMmrEvents,
+      matches: memCached.matches,
+      timezone: input.timezone,
+      limit: input.limit,
+      dataSource: 'db',
+      syncStatus: isFresh ? 'fresh' : 'stale',
+      lastSyncedAt: memCached.syncedAt,
+      lastManualSyncAt: memCached.lastManualSyncAt,
+      staleReason: null,
+    });
+
+    if (isFresh || !input.allowRevalidate) {
+      return { dto };
+    }
+
     return {
-      dto: assembleDashboardDto({
-        account: memCached.account,
-        mmr: memCached.mmr,
-        mmrEvents: memCached.mmrEvents,
-        timelineMmrEvents: memCached.timelineMmrEvents,
-        matches: memCached.matches,
-        timezone: input.timezone,
-        limit: input.limit,
-        dataSource: 'db',
-        syncStatus: 'fresh',
-        lastSyncedAt: memCached.syncedAt,
-        lastManualSyncAt: null,
-        staleReason: null,
-      }),
+      dto,
+      revalidate: async () => {
+        const synced = await syncPlayerAccount({
+          provider,
+          region: memCached.account.region,
+          platform,
+          name: memCached.account.gameName,
+          tag: memCached.account.tagLine,
+          knownAccount: memCached.account,
+          timezone: input.timezone,
+          isManualSync: false,
+        }).catch(() => null);
+        if (synced?.status === 'synced' && synced.account && synced.mmr) {
+          const latestMem = memoryDashboardCache.get(memKey);
+          memoryDashboardCache.set(memKey, {
+            account: synced.account,
+            mmr: synced.mmr,
+            mmrEvents: synced.mmrEvents ?? [],
+            timelineMmrEvents: synced.timelineMmrEvents ?? synced.mmrEvents ?? [],
+            matches: synced.matches ?? [],
+            syncedAt: synced.syncedAt ?? new Date(),
+            lastManualSyncAt: latestMem?.lastManualSyncAt ?? memCached.lastManualSyncAt,
+          });
+        }
+      },
     };
   }
 
-  // 3. Cold miss: blocking sync with fallback to stale memory cache on upstream failure
-  if (!memCached) await enforceColdMissLimit(input.clientIp);
+  // 3. Cold miss: blocking sync (no DB or memory snapshot yet)
+  await enforceColdMissLimit(input.clientIp);
 
   try {
     const synced = await syncPlayerAccount({
@@ -318,25 +359,6 @@ export async function getPlayerDashboard(input: {
       isManualSync: false,
     });
 
-    if (synced.status === 'already_syncing' && memCached) {
-      return {
-        dto: assembleDashboardDto({
-          account: memCached.account,
-          mmr: memCached.mmr,
-          mmrEvents: memCached.mmrEvents,
-          timelineMmrEvents: memCached.timelineMmrEvents,
-          matches: memCached.matches,
-          timezone: input.timezone,
-          limit: input.limit,
-          dataSource: 'db',
-          syncStatus: 'syncing',
-          lastSyncedAt: memCached.syncedAt,
-          lastManualSyncAt: null,
-          staleReason: null,
-        }),
-      };
-    }
-
     if (!synced.account || !synced.mmr) {
       throw new AppError('UPSTREAM_UNAVAILABLE', 'Sincronização em andamento. Tente novamente em 2 segundos.', 503);
     }
@@ -348,6 +370,7 @@ export async function getPlayerDashboard(input: {
       timelineMmrEvents: synced.timelineMmrEvents ?? synced.mmrEvents ?? [],
       matches: synced.matches ?? [],
       syncedAt: synced.syncedAt ?? new Date(),
+      lastManualSyncAt: null,
     };
     memoryDashboardCache.set(memKey, entry);
 
@@ -368,24 +391,6 @@ export async function getPlayerDashboard(input: {
       }),
     };
   } catch (err) {
-    if (memCached) {
-      return {
-        dto: assembleDashboardDto({
-          account: memCached.account,
-          mmr: memCached.mmr,
-          mmrEvents: memCached.mmrEvents,
-          timelineMmrEvents: memCached.timelineMmrEvents,
-          matches: memCached.matches,
-          timezone: input.timezone,
-          limit: input.limit,
-          dataSource: 'cache-fallback',
-          syncStatus: 'stale',
-          lastSyncedAt: memCached.syncedAt,
-          lastManualSyncAt: null,
-          staleReason: 'API externa temporariamente limitada. Exibindo últimos dados em cache.',
-        }),
-      };
-    }
     throw mapProviderErrorToAppError(err);
   }
 }
@@ -407,12 +412,11 @@ export async function forceSyncPlayerDashboard(input: {
     tag: input.tag,
   }).catch(() => null);
 
-  const cooldownKey = dbAccount
-    ? dbAccount.puuid
-    : cacheKey(input.name, input.tag);
+  const memKey = cacheKey(input.name, input.tag);
+  const cooldownKeys = dbAccount ? [dbAccount.puuid, memKey] : [memKey];
 
   const remainingCooldown = getManualSyncCooldownRemaining(
-    cooldownKey,
+    cooldownKeys,
     dbAccount?.lastManualSyncAt ?? null,
   );
 
@@ -425,7 +429,7 @@ export async function forceSyncPlayerDashboard(input: {
     );
   }
 
-  if (!dbAccount && !memoryDashboardCache.has(cacheKey(input.name, input.tag))) {
+  if (!dbAccount && !memoryDashboardCache.has(memKey)) {
     await enforceColdMissLimit(input.clientIp);
   }
 
@@ -468,13 +472,14 @@ export async function forceSyncPlayerDashboard(input: {
       : [];
     const partyMatches = dbPartyMatches.length > 0 ? dbPartyMatches : syncedMatches;
 
-    memoryDashboardCache.set(cacheKey(input.name, input.tag), {
+    memoryDashboardCache.set(memKey, {
       account: synced.account,
       mmr: synced.mmr,
       mmrEvents: synced.mmrEvents ?? [],
       timelineMmrEvents,
       matches: syncedMatches,
       syncedAt,
+      lastManualSyncAt: syncedAt,
     });
 
     return {
@@ -496,8 +501,21 @@ export async function forceSyncPlayerDashboard(input: {
       }),
     };
   } catch (err) {
-    // Graceful fallback to DB cache if available
+    // Cooldown applies to failed manual sync attempts too and must survive F5.
+    const attemptedAt = new Date();
+    recordManualSyncTimestamp(cooldownKeys, attemptedAt);
+    const errorCode =
+      err instanceof ProviderError
+        ? err.code
+        : err instanceof AppError
+          ? err.code
+          : 'SYNC_ERROR';
+
     if (dbAccount) {
+      await touchAccountManualSyncAt(dbAccount.puuid, attemptedAt, errorCode).catch((dbErr) => {
+        logEvent('warn', 'db_touch_manual_sync_failed', { ...extractSafeDbErrorMeta(dbErr) });
+      });
+
       const timelineSince = new Date(Date.now() - TIMELINE_CUTOFF_MS);
       const [dbEvents, dbTimelineEvents, dbMatches, dbPartyMatches] = await Promise.all([
         getRecentMmrEvents(dbAccount.puuid, 30).catch(() => []),
@@ -508,10 +526,10 @@ export async function forceSyncPlayerDashboard(input: {
           platform,
           queue: 'competitive',
           limit: Math.max(input.limit, 20),
-        }).catch((err) => {
+        }).catch((dbErr) => {
           logEvent('warn', 'db_read_recent_matches_failed', {
             source: 'force_sync_fallback',
-            ...extractSafeDbErrorMeta(err),
+            ...extractSafeDbErrorMeta(dbErr),
           });
           return [];
         }),
@@ -520,10 +538,10 @@ export async function forceSyncPlayerDashboard(input: {
           region: dbAccount.region as Region,
           platform,
           limit: PARTY_STATS_MATCH_LIMIT,
-        }).catch((err) => {
+        }).catch((dbErr) => {
           logEvent('warn', 'db_read_party_matches_failed', {
             source: 'force_sync_fallback',
-            ...extractSafeDbErrorMeta(err),
+            ...extractSafeDbErrorMeta(dbErr),
           });
           return [];
         }),
@@ -543,28 +561,30 @@ export async function forceSyncPlayerDashboard(input: {
           dataSource: 'cache-fallback',
           syncStatus: 'stale',
           lastSyncedAt: dbAccount.lastSyncedAt,
-          lastManualSyncAt: dbAccount.lastManualSyncAt,
+          lastManualSyncAt: attemptedAt,
           staleReason: 'API externa temporariamente limitada. Mantendo os últimos dados salvos.',
         }),
       };
     }
 
-    const memCached = memoryDashboardCache.get(cacheKey(input.name, input.tag));
+    const memCached = memoryDashboardCache.get(memKey);
     if (memCached) {
+      const updatedMem: MemoryCacheEntry = { ...memCached, lastManualSyncAt: attemptedAt };
+      memoryDashboardCache.set(memKey, updatedMem);
       return {
         status: 'ok',
         dto: assembleDashboardDto({
-          account: memCached.account,
-          mmr: memCached.mmr,
-          mmrEvents: memCached.mmrEvents,
-          timelineMmrEvents: memCached.timelineMmrEvents,
-          matches: memCached.matches,
+          account: updatedMem.account,
+          mmr: updatedMem.mmr,
+          mmrEvents: updatedMem.mmrEvents,
+          timelineMmrEvents: updatedMem.timelineMmrEvents,
+          matches: updatedMem.matches,
           timezone: input.timezone,
           limit: input.limit,
           dataSource: 'cache-fallback',
           syncStatus: 'stale',
-          lastSyncedAt: memCached.syncedAt,
-          lastManualSyncAt: null,
+          lastSyncedAt: updatedMem.syncedAt,
+          lastManualSyncAt: attemptedAt,
           staleReason: 'API externa temporariamente limitada. Mantendo os últimos dados salvos.',
         }),
       };

@@ -20,14 +20,19 @@ function computeDelta(todayVal: number | null, avgVal: number | null, suffix = '
 export function TodaySummaryHero({
   today,
   overview,
+  isSyncing = false,
+  cooldownSec = 0,
   onSync,
   onJumpToHistory,
 }: {
   today: TodaySummary;
   overview: OverviewSummary;
+  isSyncing?: boolean;
+  cooldownSec?: number;
   onSync: () => void;
   onJumpToHistory: () => void;
 }) {
+  const syncDisabled = isSyncing || cooldownSec > 0;
   const totalVolume = today.rrGained + today.rrLost;
   const gainedShare = totalVolume > 0 ? Math.round((today.rrGained / totalVolume) * 100) : 50;
   const lostShare = totalVolume > 0 ? 100 - gainedShare : 50;
@@ -89,11 +94,21 @@ export function TodaySummaryHero({
             <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
               <button
                 type="button"
+                disabled={syncDisabled}
                 onClick={onSync}
-                className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-[#FF4655] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#ff5a68]"
+                className={cn(
+                  'inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold transition-colors tabular-nums',
+                  syncDisabled
+                    ? 'cursor-not-allowed border border-white/15 bg-white/[0.04] text-slate-300'
+                    : 'cursor-pointer bg-[#FF4655] text-white hover:bg-[#ff5a68]',
+                )}
               >
-                <RefreshCw className="h-3.5 w-3.5" />
-                Verificar novas partidas
+                <RefreshCw className={cn('h-3.5 w-3.5', isSyncing && 'animate-spin')} />
+                {isSyncing
+                  ? 'Atualizando...'
+                  : cooldownSec > 0
+                    ? `Aguarde ${cooldownSec}s`
+                    : 'Verificar novas partidas'}
               </button>
               <button
                 type="button"

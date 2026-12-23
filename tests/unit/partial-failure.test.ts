@@ -16,7 +16,8 @@ async function setup() {
     vi
       .spyOn(provider, 'getCurrentMmr')
       .mockRejectedValue(new ProviderError('RATE_LIMITED', '429', { statusCode: 429, retryAfterSec: 30 }));
-  const get = () => dashboard.getPlayerDashboard({ ...query, queue: 'competitive' });
+  const get = (allowRevalidate = false) =>
+    dashboard.getPlayerDashboard({ ...query, queue: 'competitive', allowRevalidate });
   return { provider, dashboard, circuit, failMmr, get };
 }
 
@@ -34,14 +35,15 @@ describe('429 only on the MMR call', () => {
 
     vi.advanceTimersByTime(10 * 60_000);
     failMmr();
-    const stale = (await get()).dto;
+    const staleRes = await get(true);
+    await staleRes.revalidate?.();
 
-    expect(stale.meta.dataSource).toBe('cache-fallback');
-    expect(stale.meta.syncStatus).toBe('stale');
-    expect(stale.rank).toEqual(good.rank);
+    expect(staleRes.dto.meta.syncStatus).toBe('stale');
+    expect(staleRes.dto.rank).toEqual(good.rank);
     expect((await circuit.getCircuitStatus(provider.name)).isOpen).toBe(true);
 
     const forced = await dashboard.forceSyncPlayerDashboard(query);
+    expect(forced.status === 'ok' && forced.dto.meta.dataSource).toBe('cache-fallback');
     expect(forced.status === 'ok' && forced.dto.rank).toEqual(good.rank);
   });
 

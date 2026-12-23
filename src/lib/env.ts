@@ -7,7 +7,7 @@ const ServerEnvSchema = z.object({
   HENRIK_API_KEY: z.string().trim().optional().default(''),
   RATE_LIMIT_SALT: z.string().trim().optional().default('dev-local-salt-change-in-prod'),
   SYNC_FRESH_TTL_SECONDS: z.coerce.number().int().min(30).max(3600).optional().default(240),
-  SYNC_MANUAL_COOLDOWN_SECONDS: z.coerce.number().int().min(10).max(600).optional().default(90),
+  SYNC_MANUAL_COOLDOWN_SECONDS: z.coerce.number().int().min(10).max(600).optional().default(60),
   NODE_ENV: z.enum(['development', 'test', 'production']).optional().default('development'),
 });
 
@@ -41,7 +41,7 @@ export function getServerEnv(): ServerEnv {
       HENRIK_API_KEY: '',
       RATE_LIMIT_SALT: 'dev-local-salt-change-in-prod',
       SYNC_FRESH_TTL_SECONDS: 240,
-      SYNC_MANUAL_COOLDOWN_SECONDS: 90,
+      SYNC_MANUAL_COOLDOWN_SECONDS: 60,
       NODE_ENV: 'development',
     };
   }
