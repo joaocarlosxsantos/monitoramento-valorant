@@ -76,6 +76,33 @@ export interface PartyStatsSummary {
   squads: PartyGroupStat[];
 }
 
+export type TimePeriodId = 'dawn' | 'morning' | 'afternoon' | 'night';
+
+export interface TimeBucketStat {
+  id: string;
+  label: string;
+  sublabel?: string;
+  matchesCount: number;
+  wins: number;
+  losses: number;
+  draws: number;
+  winRate: number | null;
+  kd: number | null;
+  acs: number | null;
+  isSmallSample: boolean;
+}
+
+export interface TimePerformanceSummary {
+  timezone: string;
+  analyzedMatchesCount: number;
+  periods: TimeBucketStat[];
+  weekdays: TimeBucketStat[];
+  bestPeriod: TimeBucketStat | null;
+  worstPeriod: TimeBucketStat | null;
+  bestWeekday: TimeBucketStat | null;
+  worstWeekday: TimeBucketStat | null;
+}
+
 export interface MatchPlayerRecord {
   matchId: string;
   puuid: string;
@@ -270,6 +297,7 @@ export interface PlayerDashboardResponse {
   agents: AgentPerformance[];
   maps: MapPerformance[];
   partyStats: PartyStatsSummary;
+  timePerformance: TimePerformanceSummary;
   recentMatches: MatchHistoryItem[];
   matchesPagination: MatchesPagination;
 }

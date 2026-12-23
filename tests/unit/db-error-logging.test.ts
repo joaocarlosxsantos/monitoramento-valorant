@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   getRecentMatchPlayerStats: vi.fn(),
   getMatchPlayerStatsSince: vi.fn().mockResolvedValue([]),
   getCompetitiveMatchesWithPartyData: vi.fn(),
+  getCompetitiveMatchesForAnalytics: vi.fn().mockResolvedValue([]),
   getRecentMmrEvents: vi.fn(),
   getMmrEventsSince: vi.fn(),
   selectValorantProvider: vi.fn(),
@@ -30,6 +31,7 @@ vi.mock('@/db/repositories/matches.repo', () => ({
   getRecentMatchPlayerStats: mocks.getRecentMatchPlayerStats,
   getMatchPlayerStatsSince: mocks.getMatchPlayerStatsSince,
   getCompetitiveMatchesWithPartyData: mocks.getCompetitiveMatchesWithPartyData,
+  getCompetitiveMatchesForAnalytics: mocks.getCompetitiveMatchesForAnalytics,
   upsertMatchesAndStats: mocks.upsertMatchesAndStats,
 }));
 

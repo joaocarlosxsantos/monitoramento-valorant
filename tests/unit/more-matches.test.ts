@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   getRecentMatchPlayerStats: vi.fn(),
   getMatchPlayerStatsSince: vi.fn(),
   getCompetitiveMatchesWithPartyData: vi.fn(),
+  getCompetitiveMatchesForAnalytics: vi.fn(),
   upsertMatchesAndStats: vi.fn(),
   getRecentMmrEvents: vi.fn(),
   getMmrEventsSince: vi.fn(),
@@ -34,6 +35,7 @@ vi.mock('@/db/repositories/matches.repo', () => ({
   getRecentMatchPlayerStats: mocks.getRecentMatchPlayerStats,
   getMatchPlayerStatsSince: mocks.getMatchPlayerStatsSince,
   getCompetitiveMatchesWithPartyData: mocks.getCompetitiveMatchesWithPartyData,
+  getCompetitiveMatchesForAnalytics: mocks.getCompetitiveMatchesForAnalytics,
   upsertMatchesAndStats: mocks.upsertMatchesAndStats,
 }));
 
@@ -157,6 +159,7 @@ beforeEach(() => {
   mocks.getRecentMatchPlayerStats.mockResolvedValue([]);
   mocks.getMatchPlayerStatsSince.mockResolvedValue([]);
   mocks.getCompetitiveMatchesWithPartyData.mockResolvedValue([]);
+  mocks.getCompetitiveMatchesForAnalytics.mockResolvedValue([]);
   mocks.acquireDbSyncLock.mockResolvedValue(true);
   mocks.releaseDbSyncLock.mockResolvedValue(undefined);
   mocks.upsertAccount.mockResolvedValue(undefined);

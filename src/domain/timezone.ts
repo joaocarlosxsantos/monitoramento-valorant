@@ -33,6 +33,37 @@ export function toLocalTimeLabel(dateUtc: Date | string, timeZone: string): stri
   }).format(date);
 }
 
+/**
+ * Returns the local hour (0..23) for a UTC timestamp in the given IANA timezone,
+ * normalizing `24 -> 0` when Intl formats midnight as 24.
+ */
+export function toLocalHour(dateUtc: Date | string, timeZone: string): number {
+  const date = typeof dateUtc === 'string' ? new Date(dateUtc) : dateUtc;
+  const safeTz = isValidTimezone(timeZone) ? timeZone : DEFAULT_TIMEZONE;
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: safeTz,
+    hour: '2-digit',
+    hour12: false,
+  }).formatToParts(date);
+  const hourStr = parts.find((p) => p.type === 'hour')?.value ?? '0';
+  const parsed = Number.parseInt(hourStr, 10);
+  if (Number.isNaN(parsed)) return 0;
+  return parsed === 24 ? 0 : ((parsed % 24) + 24) % 24;
+}
+
+/**
+ * Returns the local day of week (0 = Dom, 1 = Seg, ..., 6 = Sab) for a UTC timestamp
+ * in the given IANA timezone.
+ */
+export function toLocalWeekday(dateUtc: Date | string, timeZone: string): number {
+  const localKey = toLocalDateKey(dateUtc, timeZone);
+  const parts = localKey.split('-').map(Number);
+  if (parts.length !== 3 || parts.some((n) => Number.isNaN(n))) {
+    return 0;
+  }
+  return new Date(Date.UTC(parts[0]!, parts[1]! - 1, parts[2]!)).getUTCDay();
+}
+
 export function getTodayLocalDate(timeZone: string, now: Date = new Date()): string {
   return toLocalDateKey(now, timeZone);
 }
