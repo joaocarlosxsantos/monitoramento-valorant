@@ -5,15 +5,20 @@ import { KiboBadge, KiboCard } from '@/components/ui/kibo-primitives';
 import { AnimatedProgressBar } from '@/components/ui/motion-primitives';
 import { RankIcon } from '@/components/ui/rank-icon';
 import { getTierMeta } from '@/domain/ranks';
-import type { RankSummary, TodaySummary } from '@/domain/types';
+import type { RankSummary, RrHistoryPoint, TodaySummary } from '@/domain/types';
 import { cn, formatSignedRr } from '@/lib/format';
+import { RankGoalSection } from './rank-goal-section';
 
 export function RankProgressCard({
+  puuid,
   rank,
   today,
+  rrHistory,
 }: {
+  puuid: string;
   rank: RankSummary;
   today: TodaySummary;
+  rrHistory: RrHistoryPoint[];
 }) {
   const tierMeta = getTierMeta(rank.currentTierId, rank.currentTierName);
 
@@ -131,6 +136,8 @@ export function RankProgressCard({
           </div>
         </div>
       </div>
+
+      <RankGoalSection puuid={puuid} rank={rank} rrHistory={rrHistory} />
     </KiboCard>
   );
 }

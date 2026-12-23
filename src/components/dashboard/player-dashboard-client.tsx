@@ -342,7 +342,12 @@ export function PlayerDashboardClient({
             />
           </div>
           <div className="lg:col-span-4">
-            <RankProgressCard rank={data.rank} today={data.todaySummary} />
+            <RankProgressCard
+              puuid={data.account.puuid}
+              rank={data.rank}
+              today={data.todaySummary}
+              rrHistory={data.rrHistory}
+            />
           </div>
         </div>
       </StaggerItem>
