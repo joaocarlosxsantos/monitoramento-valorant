@@ -7,6 +7,7 @@ import {
   getCompetitiveMatchesForAnalytics,
   getCompetitiveMatchesWithPartyData,
   getMatchPlayerStatsSince,
+  getOldestCompetitiveMatchPlayedAt,
   getRecentMatchPlayerStats,
 } from '@/db/repositories/matches.repo';
 import { getMmrEventsSince, getRecentMmrEvents } from '@/db/repositories/mmr.repo';
@@ -70,6 +71,7 @@ interface MemoryCacheEntry {
   matches: MatchPlayerRecord[];
   syncedAt: Date;
   lastManualSyncAt: Date | null;
+  isPartial?: boolean;
 }
 
 function mergeMmrEvents(primary: MmrEvent[], extra?: MmrEvent[]): MmrEvent[] {
@@ -104,6 +106,28 @@ function mergeMatches(
 }
 
 const memoryDashboardCache = new Map<string, MemoryCacheEntry>();
+const mcpSyncFailureTimestamps = new Map<string, number>();
+
+function recordMcpSyncFailureTimestamp(keys: string[], at: Date = new Date()): void {
+  const ts = at.getTime();
+  for (const key of keys) {
+    if (key) mcpSyncFailureTimestamps.set(key, ts);
+  }
+}
+
+function getMcpSyncFailureCooldownRemaining(keys: string[]): number {
+  const { SYNC_MANUAL_COOLDOWN_SECONDS } = getServerEnv();
+  const nowMs = Date.now();
+  let lastTs = 0;
+  for (const key of keys) {
+    const ts = mcpSyncFailureTimestamps.get(key) ?? 0;
+    if (ts > lastTs) lastTs = ts;
+  }
+  if (lastTs === 0) return 0;
+  const elapsedSec = (nowMs - lastTs) / 1000;
+  if (elapsedSec >= SYNC_MANUAL_COOLDOWN_SECONDS) return 0;
+  return Math.ceil(SYNC_MANUAL_COOLDOWN_SECONDS - elapsedSec);
+}
 
 // Cold miss = live account with no DB or memory snapshot, so it must hit HenrikDev.
 async function enforceColdMissLimit(clientIp: string | undefined): Promise<void> {
@@ -421,6 +445,7 @@ export async function getPlayerDashboard(input: {
             matches: synced.matches ?? [],
             syncedAt: synced.syncedAt ?? new Date(),
             lastManualSyncAt: latestMem?.lastManualSyncAt ?? memCached.lastManualSyncAt,
+            isPartial: Boolean(synced.isPartial),
           });
         }
       },
@@ -453,6 +478,7 @@ export async function getPlayerDashboard(input: {
       matches: synced.matches ?? [],
       syncedAt: synced.syncedAt ?? new Date(),
       lastManualSyncAt: null,
+      isPartial: Boolean(synced.isPartial),
     };
     memoryDashboardCache.set(memKey, entry);
 
@@ -608,6 +634,7 @@ export async function forceSyncPlayerDashboard(input: {
       matches: effectiveMatches,
       syncedAt,
       lastManualSyncAt: syncedAt,
+      isPartial: Boolean(synced.isPartial),
     });
 
     return {
@@ -773,12 +800,29 @@ function toSafeWeeklyStaleReason(err: unknown): string {
   return 'Falha ao atualizar os dados agora; exibindo dados salvos.';
 }
 
+const PARTIAL_SYNC_STALE_REASON = 'Sincronização parcial: parte dos dados externos falhou.';
+const DB_READ_FAILED_STALE_REASON =
+  'Falha ao ler histórico salvo no banco; dados podem estar incompletos.';
+
 async function readDbWeeklyWindow(
   account: AccountProfile,
   windowSince: Date,
-): Promise<{ mmrEvents: MmrEvent[]; matches: MatchPlayerRecord[] }> {
-  const [mmrEvents, matches] = await Promise.all([
-    getMmrEventsSince(account.puuid, windowSince).catch(() => []),
+): Promise<{
+  mmrEvents: MmrEvent[];
+  matches: MatchPlayerRecord[];
+  oldestMatchPlayedAt: Date | null;
+  dbReadFailed: boolean;
+}> {
+  let dbReadFailed = false;
+  const [mmrEvents, matches, oldestMatchPlayedAt] = await Promise.all([
+    getMmrEventsSince(account.puuid, windowSince).catch((err) => {
+      dbReadFailed = true;
+      logEvent('warn', 'db_read_weekly_mmr_events_failed', {
+        source: 'mcp_weekly_report',
+        ...extractSafeDbErrorMeta(err),
+      });
+      return [];
+    }),
     getMatchPlayerStatsSince({
       puuid: account.puuid,
       region: account.region,
@@ -786,14 +830,23 @@ async function readDbWeeklyWindow(
       queue: 'competitive',
       since: windowSince,
     }).catch((err) => {
+      dbReadFailed = true;
       logEvent('warn', 'db_read_weekly_matches_failed', {
         source: 'mcp_weekly_report',
         ...extractSafeDbErrorMeta(err),
       });
       return [];
     }),
+    getOldestCompetitiveMatchPlayedAt(account.puuid).catch((err) => {
+      dbReadFailed = true;
+      logEvent('warn', 'db_read_weekly_oldest_match_failed', {
+        source: 'mcp_weekly_report',
+        ...extractSafeDbErrorMeta(err),
+      });
+      return null;
+    }),
   ]);
-  return { mmrEvents, matches };
+  return { mmrEvents, matches, oldestMatchPlayedAt, dbReadFailed };
 }
 
 export async function getPlayerWeeklyReport(input: {
@@ -813,7 +866,13 @@ export async function getPlayerWeeklyReport(input: {
     platform,
     name: input.name,
     tag: input.tag,
-  }).catch(() => null);
+  }).catch((err) => {
+    logEvent('warn', 'db_read_weekly_account_failed', {
+      source: 'mcp_weekly_report',
+      ...extractSafeDbErrorMeta(err),
+    });
+    return null;
+  });
 
   const memKey = cacheKey(input.name, input.tag);
   const memCached = memoryDashboardCache.get(memKey);
@@ -824,6 +883,9 @@ export async function getPlayerWeeklyReport(input: {
     mmrEvents: MmrEvent[];
     matches: MatchPlayerRecord[];
     lastSyncedAt: Date | null;
+    oldestStoredMatchAt: Date | null;
+    accountTrackedSince: Date | null;
+    dbReadFailed: boolean;
   }> => {
     if (dbAccount) {
       const profile = accountRowToProfile(dbAccount);
@@ -834,6 +896,9 @@ export async function getPlayerWeeklyReport(input: {
         mmrEvents: dbData.mmrEvents,
         matches: dbData.matches,
         lastSyncedAt: dbAccount.lastSyncedAt,
+        oldestStoredMatchAt: dbData.oldestMatchPlayedAt,
+        accountTrackedSince: dbAccount.createdAt,
+        dbReadFailed: dbData.dbReadFailed,
       };
     }
     return {
@@ -842,6 +907,9 @@ export async function getPlayerWeeklyReport(input: {
       mmrEvents: mergeMmrEvents(memCached!.mmrEvents, memCached!.timelineMmrEvents),
       matches: memCached!.matches,
       lastSyncedAt: memCached!.syncedAt,
+      oldestStoredMatchAt: null,
+      accountTrackedSince: null,
+      dbReadFailed: false,
     };
   };
 
@@ -855,22 +923,49 @@ export async function getPlayerWeeklyReport(input: {
 
     if (isFresh) {
       const stored = await loadStoredWindow();
+      const isPartialStored = dbAccount
+        ? dbAccount.lastSyncStatus === 'partial'
+        : Boolean(memCached?.isPartial);
+      const stale = stored.dbReadFailed || isPartialStored;
+      const staleReason = stored.dbReadFailed
+        ? DB_READ_FAILED_STALE_REASON
+        : isPartialStored
+          ? PARTIAL_SYNC_STALE_REASON
+          : null;
+
       return buildWeeklyReport({
-        ...stored,
-        stale: false,
-        staleReason: null,
+        account: stored.account,
+        mmr: stored.mmr,
+        mmrEvents: stored.mmrEvents,
+        matches: stored.matches,
+        lastSyncedAt: stored.lastSyncedAt,
+        oldestStoredMatchAt: stored.oldestStoredMatchAt,
+        accountTrackedSince: stored.accountTrackedSince,
+        stale,
+        staleReason,
         now,
       });
     }
 
     const cooldownKeys = dbAccount ? [dbAccount.puuid, memKey] : [memKey];
-    const remainingCooldown = getManualSyncCooldownRemaining(cooldownKeys, lastManualSyncAt);
+    const remainingCooldown = Math.max(
+      getMcpSyncFailureCooldownRemaining(cooldownKeys),
+      getManualSyncCooldownRemaining(cooldownKeys, lastManualSyncAt),
+    );
     if (remainingCooldown > 0) {
       const stored = await loadStoredWindow();
       return buildWeeklyReport({
-        ...stored,
+        account: stored.account,
+        mmr: stored.mmr,
+        mmrEvents: stored.mmrEvents,
+        matches: stored.matches,
+        lastSyncedAt: stored.lastSyncedAt,
+        oldestStoredMatchAt: stored.oldestStoredMatchAt,
+        accountTrackedSince: stored.accountTrackedSince,
         stale: true,
-        staleReason: 'Aguardando intervalo entre tentativas de sincronização; exibindo dados salvos.',
+        staleReason: stored.dbReadFailed
+          ? DB_READ_FAILED_STALE_REASON
+          : 'Aguardando intervalo entre tentativas de sincronização; exibindo dados salvos.',
         now,
       });
     }
@@ -890,9 +985,17 @@ export async function getPlayerWeeklyReport(input: {
       if (synced.status === 'already_syncing') {
         const stored = await loadStoredWindow();
         return buildWeeklyReport({
-          ...stored,
+          account: stored.account,
+          mmr: stored.mmr,
+          mmrEvents: stored.mmrEvents,
+          matches: stored.matches,
+          lastSyncedAt: stored.lastSyncedAt,
+          oldestStoredMatchAt: stored.oldestStoredMatchAt,
+          accountTrackedSince: stored.accountTrackedSince,
           stale: true,
-          staleReason: 'Sincronização já em andamento; exibindo dados salvos.',
+          staleReason: stored.dbReadFailed
+            ? DB_READ_FAILED_STALE_REASON
+            : 'Sincronização já em andamento; exibindo dados salvos.',
           now,
         });
       }
@@ -900,9 +1003,17 @@ export async function getPlayerWeeklyReport(input: {
       if (!synced.account || !synced.mmr) {
         const stored = await loadStoredWindow();
         return buildWeeklyReport({
-          ...stored,
+          account: stored.account,
+          mmr: stored.mmr,
+          mmrEvents: stored.mmrEvents,
+          matches: stored.matches,
+          lastSyncedAt: stored.lastSyncedAt,
+          oldestStoredMatchAt: stored.oldestStoredMatchAt,
+          accountTrackedSince: stored.accountTrackedSince,
           stale: true,
-          staleReason: 'Falha ao atualizar os dados agora; exibindo dados salvos.',
+          staleReason: stored.dbReadFailed
+            ? DB_READ_FAILED_STALE_REASON
+            : 'Falha ao atualizar os dados agora; exibindo dados salvos.',
           now,
         });
       }
@@ -913,11 +1024,15 @@ export async function getPlayerWeeklyReport(input: {
 
       let effectiveEvents = syncedEvents;
       let effectiveMatches = syncedMatches;
+      let oldestStoredMatchAt: Date | null = null;
+      let dbReadFailed = false;
 
       if (dbAccount) {
         const dbData = await readDbWeeklyWindow(synced.account, windowSince);
         effectiveEvents = mergeMmrEvents(syncedEvents, dbData.mmrEvents);
         effectiveMatches = mergeMatches(syncedMatches, dbData.matches);
+        oldestStoredMatchAt = dbData.oldestMatchPlayedAt;
+        dbReadFailed = dbData.dbReadFailed;
       } else if (memCached) {
         effectiveEvents = mergeMmrEvents(
           syncedEvents,
@@ -933,13 +1048,16 @@ export async function getPlayerWeeklyReport(input: {
           matches: effectiveMatches,
           syncedAt,
           lastManualSyncAt: latestMem?.lastManualSyncAt ?? memCached.lastManualSyncAt,
+          isPartial: Boolean(synced.isPartial),
         });
       }
 
-      const stale = Boolean(synced.isPartial);
-      const staleReason = stale
-        ? 'Sincronização parcial: parte dos dados externos falhou.'
-        : null;
+      const stale = dbReadFailed || Boolean(synced.isPartial);
+      const staleReason = dbReadFailed
+        ? DB_READ_FAILED_STALE_REASON
+        : synced.isPartial
+          ? PARTIAL_SYNC_STALE_REASON
+          : null;
 
       return buildWeeklyReport({
         account: synced.account,
@@ -947,33 +1065,27 @@ export async function getPlayerWeeklyReport(input: {
         mmrEvents: effectiveEvents,
         matches: effectiveMatches,
         lastSyncedAt: syncedAt,
+        oldestStoredMatchAt,
+        accountTrackedSince: dbAccount ? dbAccount.createdAt : null,
         stale,
         staleReason,
         now,
       });
     } catch (err) {
-      const attemptedAt = new Date();
-      recordManualSyncTimestamp(cooldownKeys, attemptedAt);
-      const errorCode =
-        err instanceof ProviderError
-          ? err.code
-          : err instanceof AppError
-            ? err.code
-            : 'SYNC_ERROR';
-
-      if (dbAccount) {
-        await touchAccountManualSyncAt(dbAccount.puuid, attemptedAt, errorCode).catch((dbErr) => {
-          logEvent('warn', 'db_touch_manual_sync_failed', { ...extractSafeDbErrorMeta(dbErr) });
-        });
-      } else if (memCached) {
-        memoryDashboardCache.set(memKey, { ...memCached, lastManualSyncAt: attemptedAt });
-      }
+      // MCP failure throttles only MCP retries; never blocks the website's manual sync button.
+      recordMcpSyncFailureTimestamp(cooldownKeys, new Date());
 
       const stored = await loadStoredWindow();
       return buildWeeklyReport({
-        ...stored,
+        account: stored.account,
+        mmr: stored.mmr,
+        mmrEvents: stored.mmrEvents,
+        matches: stored.matches,
+        lastSyncedAt: stored.lastSyncedAt,
+        oldestStoredMatchAt: stored.oldestStoredMatchAt,
+        accountTrackedSince: stored.accountTrackedSince,
         stale: true,
-        staleReason: toSafeWeeklyStaleReason(err),
+        staleReason: stored.dbReadFailed ? DB_READ_FAILED_STALE_REASON : toSafeWeeklyStaleReason(err),
         now,
       });
     }
@@ -1016,12 +1128,15 @@ export async function getPlayerWeeklyReport(input: {
       matches: effectiveMatches,
       syncedAt,
       lastManualSyncAt: null,
+      isPartial: Boolean(synced.isPartial),
     });
 
-    const stale = Boolean(synced.isPartial);
-    const staleReason = stale
-      ? 'Sincronização parcial: parte dos dados externos falhou.'
-      : null;
+    const stale = dbData.dbReadFailed || Boolean(synced.isPartial);
+    const staleReason = dbData.dbReadFailed
+      ? DB_READ_FAILED_STALE_REASON
+      : synced.isPartial
+        ? PARTIAL_SYNC_STALE_REASON
+        : null;
 
     return buildWeeklyReport({
       account: synced.account,
@@ -1029,6 +1144,8 @@ export async function getPlayerWeeklyReport(input: {
       mmrEvents: effectiveEvents,
       matches: effectiveMatches,
       lastSyncedAt: syncedAt,
+      oldestStoredMatchAt: dbData.oldestMatchPlayedAt,
+      accountTrackedSince: null,
       stale,
       staleReason,
       now,

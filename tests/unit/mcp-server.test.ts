@@ -274,6 +274,48 @@ describe('MCP protocol & route handler', () => {
       expect(res.content[0]?.text).toContain('name');
       expect(res.content[0]?.text).toContain('tag');
     }
+
+    // Argumentos ausentes ou com tipo inválido devem responder em português (sem texto padrão do Zod em inglês)
+    const missingArgs = await handleMcpJsonRpcRequest({
+      jsonrpc: '2.0',
+      id: 3,
+      method: 'tools/call',
+      params: {
+        name: 'valorant_weekly_report',
+        arguments: { region: 'br' },
+      },
+    });
+    expect(missingArgs.kind).toBe('response');
+    if (missingArgs.kind === 'response') {
+      const res = (missingArgs.body as RpcBody).result as {
+        isError: boolean;
+        content: { text: string }[];
+      };
+      expect(res.isError).toBe(true);
+      expect(res.content[0]?.text).toContain('Campo obrigatório');
+      expect(res.content[0]?.text).not.toContain('Invalid input');
+      expect(res.content[0]?.text).not.toContain('received undefined');
+    }
+
+    const wrongTypeArgs = await handleMcpJsonRpcRequest({
+      jsonrpc: '2.0',
+      id: 4,
+      method: 'tools/call',
+      params: {
+        name: 'valorant_weekly_report',
+        arguments: { region: 123, name: 'AstraPlayer', tag: 'BR1' },
+      },
+    });
+    expect(wrongTypeArgs.kind).toBe('response');
+    if (wrongTypeArgs.kind === 'response') {
+      const res = (wrongTypeArgs.body as RpcBody).result as {
+        isError: boolean;
+        content: { text: string }[];
+      };
+      expect(res.isError).toBe(true);
+      expect(res.content[0]?.text).toContain('texto válido');
+      expect(res.content[0]?.text).not.toContain('Invalid input');
+    }
   });
 
   it('aguarda sync quando dados salvos estão stale e devolve relatório atualizado', async () => {
@@ -300,6 +342,7 @@ describe('MCP protocol & route handler', () => {
     }));
     vi.doMock('@/db/repositories/matches.repo', () => ({
       getMatchPlayerStatsSince: vi.fn().mockResolvedValue([freshMatch]),
+      getOldestCompetitiveMatchPlayedAt: vi.fn().mockResolvedValue(new Date('2026-12-01T00:00:00.000Z')),
       upsertMatchesAndStats: vi.fn().mockResolvedValue(undefined),
       getRecentMatchPlayerStats: vi.fn().mockResolvedValue([]),
       getCompetitiveMatchesWithPartyData: vi.fn().mockResolvedValue([]),
@@ -379,14 +422,16 @@ describe('MCP protocol & route handler', () => {
       ),
     };
 
+    const touchManualMock = vi.fn().mockResolvedValue(undefined);
     vi.doMock('@/providers/factory', () => ({ selectValorantProvider: () => provider }));
     vi.doMock('@/db/repositories/accounts.repo', () => ({
       findAccountByLookup: vi.fn().mockResolvedValue(storedAccount),
       upsertAccount: vi.fn().mockResolvedValue(storedAccount),
-      touchAccountManualSyncAt: vi.fn().mockResolvedValue(undefined),
+      touchAccountManualSyncAt: touchManualMock,
     }));
     vi.doMock('@/db/repositories/matches.repo', () => ({
       getMatchPlayerStatsSince: vi.fn().mockResolvedValue([storedMatch]),
+      getOldestCompetitiveMatchPlayedAt: vi.fn().mockResolvedValue(new Date('2026-12-01T00:00:00.000Z')),
       upsertMatchesAndStats: vi.fn().mockResolvedValue(undefined),
       getRecentMatchPlayerStats: vi.fn().mockResolvedValue([]),
       getCompetitiveMatchesWithPartyData: vi.fn().mockResolvedValue([]),
@@ -434,7 +479,12 @@ describe('MCP protocol & route handler', () => {
       expect((toolResult.structuredContent.matches as { totalCount: number }).totalCount).toBe(1);
     }
 
-    // Segunda chamada imediata respeita cooldown após falha e não chama upstream de novo
+    // Segunda chamada imediata respeita cooldown próprio do MCP sem chamar upstream de novo
+    // e não grava cooldown manual da conta que bloquearia o botão do site
+    expect(touchManualMock).not.toHaveBeenCalled();
+    const { getManualSyncCooldownRemaining } = await import('@/services/player-sync.service');
+    expect(getManualSyncCooldownRemaining([storedAccount.puuid, 'astraplayer:br1'], null)).toBe(0);
+
     const callsBefore = vi.mocked(provider.getCurrentMmr).mock.calls.length;
     const second = await handleMcpJsonRpcRequest({
       jsonrpc: '2.0',
@@ -609,6 +659,7 @@ describe('MCP protocol & route handler', () => {
     }));
     vi.doMock('@/db/repositories/matches.repo', () => ({
       getMatchPlayerStatsSince: vi.fn().mockResolvedValue([storedMatch]),
+      getOldestCompetitiveMatchPlayedAt: vi.fn().mockResolvedValue(new Date('2026-12-01T00:00:00.000Z')),
       upsertMatchesAndStats: vi.fn(),
       getRecentMatchPlayerStats: vi.fn().mockResolvedValue([]),
       getCompetitiveMatchesWithPartyData: vi.fn().mockResolvedValue([]),
@@ -688,6 +739,7 @@ describe('MCP protocol & route handler', () => {
     }));
     vi.doMock('@/db/repositories/matches.repo', () => ({
       getMatchPlayerStatsSince: vi.fn().mockResolvedValue([]),
+      getOldestCompetitiveMatchPlayedAt: vi.fn().mockResolvedValue(null),
       upsertMatchesAndStats: vi.fn().mockResolvedValue(undefined),
       getRecentMatchPlayerStats: vi.fn().mockResolvedValue([]),
       getCompetitiveMatchesWithPartyData: vi.fn().mockResolvedValue([]),
@@ -754,5 +806,193 @@ describe('MCP protocol & route handler', () => {
     const toolResult = body.result as { isError: boolean; content: { text: string }[] };
     expect(toolResult.isError).toBe(true);
     expect(toolResult.content[0]?.text).toContain('Limite temporário');
+  });
+
+  it('mantém stale: true dentro do TTL após sincronização parcial (em memória e no banco)', async () => {
+    const partialProvider: ValorantDataProvider = {
+      name: 'henrikdev',
+      getAccountByRiotId: vi.fn().mockResolvedValue(makeAccountProfile()),
+      getAccountByPuuid: vi.fn().mockResolvedValue(makeAccountProfile()),
+      getCurrentMmr: vi.fn().mockResolvedValue(makeMmrSnapshot()),
+      getMmrHistory: vi.fn().mockResolvedValue([]),
+      getRecentMatches: vi
+        .fn()
+        .mockRejectedValue(new ProviderError('UPSTREAM_UNAVAILABLE', '503 matches', { statusCode: 503 })),
+    };
+
+    const findMock = vi.fn().mockResolvedValue(null);
+    vi.doMock('@/providers/factory', () => ({ selectValorantProvider: () => partialProvider }));
+    vi.doMock('@/db/repositories/accounts.repo', () => ({
+      findAccountByLookup: findMock,
+      upsertAccount: vi.fn().mockResolvedValue(null),
+      touchAccountManualSyncAt: vi.fn().mockResolvedValue(undefined),
+    }));
+    vi.doMock('@/db/repositories/matches.repo', () => ({
+      getMatchPlayerStatsSince: vi.fn().mockResolvedValue([]),
+      getOldestCompetitiveMatchPlayedAt: vi.fn().mockResolvedValue(null),
+      upsertMatchesAndStats: vi.fn().mockResolvedValue(undefined),
+      getRecentMatchPlayerStats: vi.fn().mockResolvedValue([]),
+      getCompetitiveMatchesWithPartyData: vi.fn().mockResolvedValue([]),
+      getCompetitiveMatchesForAnalytics: vi.fn().mockResolvedValue([]),
+    }));
+    vi.doMock('@/db/repositories/mmr.repo', () => ({
+      getMmrEventsSince: vi.fn().mockResolvedValue([]),
+      upsertMmrEvents: vi.fn().mockResolvedValue(undefined),
+      getRecentMmrEvents: vi.fn().mockResolvedValue([]),
+    }));
+    vi.doMock('@/db/repositories/locks.repo', () => ({
+      acquireDbSyncLock: vi.fn().mockResolvedValue(true),
+      releaseDbSyncLock: vi.fn().mockResolvedValue(undefined),
+      consumeDbRateLimit: vi.fn().mockResolvedValue(null),
+      getDbProviderHealth: vi.fn().mockResolvedValue(null),
+      upsertDbProviderHealth: vi.fn().mockResolvedValue(undefined),
+    }));
+    vi.doMock('@/db/repositories/snapshots.repo', () => ({
+      upsertDailySnapshot: vi.fn().mockResolvedValue(undefined),
+    }));
+
+    const { handleMcpJsonRpcRequest } = await import('@/server/mcp/server');
+
+    // 1. Caminho em memória: cold miss com sync parcial -> stale: true
+    const first = await handleMcpJsonRpcRequest({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: {
+        name: 'valorant_weekly_report',
+        arguments: { region: 'br', name: 'AstraPlayer', tag: 'BR1' },
+      },
+    });
+    expect(first.kind).toBe('response');
+    if (first.kind === 'response') {
+      const toolResult = (first.body as RpcBody).result as {
+        isError: boolean;
+        structuredContent: Record<string, unknown>;
+      };
+      expect(toolResult.isError).toBe(false);
+      expect(toolResult.structuredContent.stale).toBe(true);
+      expect(toolResult.structuredContent.staleReason).toContain('parcial');
+    }
+
+    // 2. Segunda chamada 60 s depois (dentro do TTL de 240 s) mantém stale: true
+    vi.advanceTimersByTime(60_000);
+    const second = await handleMcpJsonRpcRequest({
+      jsonrpc: '2.0',
+      id: 2,
+      method: 'tools/call',
+      params: {
+        name: 'valorant_weekly_report',
+        arguments: { region: 'br', name: 'AstraPlayer', tag: 'BR1' },
+      },
+    });
+    expect(partialProvider.getCurrentMmr).toHaveBeenCalledTimes(1);
+    expect(second.kind).toBe('response');
+    if (second.kind === 'response') {
+      const toolResult = (second.body as RpcBody).result as {
+        isError: boolean;
+        structuredContent: Record<string, unknown>;
+      };
+      expect(toolResult.isError).toBe(false);
+      expect(toolResult.structuredContent.stale).toBe(true);
+      expect(toolResult.structuredContent.staleReason).toContain('parcial');
+    }
+
+    // 3. Caminho DB: conta fresca com lastSyncStatus = 'partial' também devolve stale: true
+    findMock.mockResolvedValue(
+      makeDbAccountRow({
+        lastSyncedAt: new Date(Date.now() - 30_000),
+        lastSyncStatus: 'partial',
+      }),
+    );
+    const dbPartial = await handleMcpJsonRpcRequest({
+      jsonrpc: '2.0',
+      id: 3,
+      method: 'tools/call',
+      params: {
+        name: 'valorant_weekly_report',
+        arguments: { region: 'br', name: 'AstraPlayer', tag: 'BR1' },
+      },
+    });
+    expect(dbPartial.kind).toBe('response');
+    if (dbPartial.kind === 'response') {
+      const toolResult = (dbPartial.body as RpcBody).result as {
+        isError: boolean;
+        structuredContent: Record<string, unknown>;
+      };
+      expect(toolResult.isError).toBe(false);
+      expect(toolResult.structuredContent.stale).toBe(true);
+      expect(toolResult.structuredContent.staleReason).toContain('parcial');
+    }
+  });
+
+  it('marca stale: true com motivo e registra log quando falha a leitura do banco em conta fresca', async () => {
+    const freshAccount = makeDbAccountRow({
+      lastSyncedAt: new Date('2026-12-23T09:58:00.000Z'),
+      lastSyncStatus: 'ok',
+    });
+
+    const provider: ValorantDataProvider = {
+      name: 'henrikdev',
+      getAccountByRiotId: vi.fn(),
+      getAccountByPuuid: vi.fn(),
+      getCurrentMmr: vi.fn(),
+      getMmrHistory: vi.fn(),
+      getRecentMatches: vi.fn(),
+    };
+
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    vi.doMock('@/providers/factory', () => ({ selectValorantProvider: () => provider }));
+    vi.doMock('@/db/repositories/accounts.repo', () => ({
+      findAccountByLookup: vi.fn().mockResolvedValue(freshAccount),
+      upsertAccount: vi.fn(),
+      touchAccountManualSyncAt: vi.fn(),
+    }));
+    vi.doMock('@/db/repositories/matches.repo', () => ({
+      getMatchPlayerStatsSince: vi.fn().mockRejectedValue(new Error('db matches timeout')),
+      getOldestCompetitiveMatchPlayedAt: vi.fn().mockResolvedValue(new Date('2026-12-01T00:00:00.000Z')),
+      upsertMatchesAndStats: vi.fn(),
+      getRecentMatchPlayerStats: vi.fn().mockResolvedValue([]),
+      getCompetitiveMatchesWithPartyData: vi.fn().mockResolvedValue([]),
+      getCompetitiveMatchesForAnalytics: vi.fn().mockResolvedValue([]),
+    }));
+    vi.doMock('@/db/repositories/mmr.repo', () => ({
+      getMmrEventsSince: vi.fn().mockRejectedValue(new Error('db mmr timeout')),
+      upsertMmrEvents: vi.fn(),
+      getRecentMmrEvents: vi.fn().mockResolvedValue([]),
+    }));
+    vi.doMock('@/db/repositories/locks.repo', () => ({
+      acquireDbSyncLock: vi.fn().mockResolvedValue(true),
+      releaseDbSyncLock: vi.fn().mockResolvedValue(undefined),
+      consumeDbRateLimit: vi.fn().mockResolvedValue(null),
+      getDbProviderHealth: vi.fn().mockResolvedValue(null),
+      upsertDbProviderHealth: vi.fn().mockResolvedValue(undefined),
+    }));
+
+    const { handleMcpJsonRpcRequest } = await import('@/server/mcp/server');
+    const res = await handleMcpJsonRpcRequest({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: {
+        name: 'valorant_weekly_report',
+        arguments: { region: 'br', name: 'AstraPlayer', tag: 'BR1' },
+      },
+    });
+
+    expect(res.kind).toBe('response');
+    if (res.kind === 'response') {
+      const toolResult = (res.body as RpcBody).result as {
+        isError: boolean;
+        structuredContent: Record<string, unknown>;
+      };
+      expect(toolResult.isError).toBe(false);
+      expect(toolResult.structuredContent.stale).toBe(true);
+      expect(toolResult.structuredContent.staleReason).toContain('banco');
+    }
+
+    const loggedText = warnSpy.mock.calls.map((c) => c.join(' ')).join('\n');
+    expect(loggedText).toContain('db_read_weekly_mmr_events_failed');
+    expect(loggedText).toContain('db_read_weekly_matches_failed');
   });
 });

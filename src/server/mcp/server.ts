@@ -177,6 +177,28 @@ export function listMcpTools() {
   });
 }
 
+const FIELD_REQUIRED_MESSAGES: Record<string, string> = {
+  region: 'Campo obrigatório. Informe a região (br, na, eu, ap, kr ou latam).',
+  name: 'Campo obrigatório. Informe o nome do Riot ID (3 a 16 caracteres).',
+  tag: 'Campo obrigatório. Informe a tag do Riot ID (3 a 5 caracteres alfanuméricos).',
+};
+
+function formatValidationIssue(
+  issue: z.core.$ZodIssue,
+  rawArgs: Record<string, unknown>,
+): string {
+  const path = issue.path.join('.');
+  if (issue.code === 'invalid_type') {
+    const key = typeof issue.path[0] === 'string' ? issue.path[0] : '';
+    const value = key ? rawArgs[key] : undefined;
+    if (value === undefined || value === null) {
+      return `${path || '(raiz)'}: ${FIELD_REQUIRED_MESSAGES[key] ?? 'Campo obrigatório.'}`;
+    }
+    return `${path || '(raiz)'}: Deve ser um texto válido.`;
+  }
+  return `${path || '(raiz)'}: ${issue.message}`;
+}
+
 async function callTool(
   tool: ToolDef,
   rawArgs: unknown,
@@ -190,11 +212,12 @@ async function callTool(
     return errorResult(`Argumentos inválidos para ${tool.name}: informe um objeto JSON com region, name e tag.`);
   }
 
-  const parsed = tool.argsSchema.safeParse(rawArgs ?? {});
+  const argsObject = (rawArgs ?? {}) as Record<string, unknown>;
+  const parsed = tool.argsSchema.safeParse(argsObject);
   if (!parsed.success) {
     return errorResult(
       `Argumentos inválidos para ${tool.name}: ${parsed.error.issues
-        .map((i) => `${i.path.join('.') || '(raiz)'}: ${i.message}`)
+        .map((i) => formatValidationIssue(i, argsObject))
         .join('; ')}`,
     );
   }

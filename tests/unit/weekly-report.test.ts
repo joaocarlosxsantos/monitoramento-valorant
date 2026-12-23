@@ -422,10 +422,17 @@ describe('buildWeeklyReport', () => {
       lastSyncedAt: nowMorningBrt,
       stale: false,
       staleReason: null,
+      oldestStoredMatchAt: new Date('2026-12-08T18:00:00.000Z'),
       now: nowMorningBrt,
     });
 
+    expect(report.comparison.coverage).toEqual({
+      previousWindowCovered: true,
+      oldestStoredMatchDate: '2026-12-08',
+      requiredStartDate: '2026-12-09',
+    });
     expect(report.comparison.sufficientSample).toBe(true);
+    expect(report.comparison.insufficientSampleReason).toBeNull();
     expect(report.comparison.metrics.winRate).toEqual({
       current: 100,
       previous: 33.3,
@@ -482,6 +489,7 @@ describe('buildWeeklyReport', () => {
       lastSyncedAt: nowMorningBrt,
       stale: false,
       staleReason: null,
+      accountTrackedSince: new Date('2026-12-01T00:00:00.000Z'),
       now: nowMorningBrt,
     });
 
@@ -489,6 +497,50 @@ describe('buildWeeklyReport', () => {
     expect(report.comparison.windows.previous.roundStatsMatchesCount).toBe(1);
     expect(report.comparison.metrics.kastPct.classification).toBe('amostra insuficiente');
     expect(report.comparison.metrics.kd.classification).toBe('estavel');
+  });
+
+  it('marca amostra insuficiente com motivo quando o histórico salvo não alcança o início da janela anterior', () => {
+    // Cenário típico de conta nova / sem banco (teto de 20 partidas): 17 na semana atual + 3 apenas em 13-15/12
+    const matches: MatchPlayerRecord[] = [
+      makeMatch('p1', '2026-12-13T18:00:00.000Z', { won: false, kills: 10, deaths: 15 }),
+      makeMatch('p2', '2026-12-14T18:00:00.000Z', { won: false, kills: 10, deaths: 15 }),
+      makeMatch('p3', '2026-12-15T18:00:00.000Z', { won: false, kills: 10, deaths: 15 }),
+    ];
+    for (let i = 0; i < 17; i++) {
+      const day = 16 + (i % 7);
+      const hour = 12 + Math.floor(i / 7);
+      matches.push(
+        makeMatch(
+          `c-${i}`,
+          `2026-12-${String(day).padStart(2, '0')}T${String(hour).padStart(2, '0')}:00:00.000Z`,
+          { won: true, kills: 25, deaths: 10 },
+        ),
+      );
+    }
+
+    const report = buildWeeklyReport({
+      account: ACCOUNT,
+      mmr: MMR,
+      mmrEvents: [],
+      matches,
+      lastSyncedAt: nowMorningBrt,
+      stale: false,
+      staleReason: null,
+      now: nowMorningBrt,
+    });
+
+    expect(report.comparison.windows.current.matchesCount).toBe(17);
+    expect(report.comparison.windows.previous.matchesCount).toBe(3);
+    expect(report.comparison.coverage).toEqual({
+      previousWindowCovered: false,
+      oldestStoredMatchDate: '2026-12-13',
+      requiredStartDate: '2026-12-09',
+    });
+    expect(report.comparison.sufficientSample).toBe(false);
+    expect(report.comparison.insufficientSampleReason).toContain('janela anterior');
+    for (const metric of Object.values(report.comparison.metrics)) {
+      expect(metric.classification).toBe('amostra insuficiente');
+    }
   });
 
   it('corta matches em 40 e informa truncated = true quando há mais partidas na janela', () => {

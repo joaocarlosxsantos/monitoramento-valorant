@@ -127,7 +127,13 @@ export interface WeeklyReportOutput {
         roundStatsMatchesCount: number;
       };
     };
+    coverage: {
+      previousWindowCovered: boolean;
+      oldestStoredMatchDate: string | null;
+      requiredStartDate: string;
+    };
     sufficientSample: boolean;
+    insufficientSampleReason: string | null;
     metrics: {
       winRate: ComparisonMetric;
       kd: ComparisonMetric;
@@ -147,6 +153,8 @@ export interface BuildWeeklyReportInput {
   lastSyncedAt: Date | null;
   stale: boolean;
   staleReason: string | null;
+  oldestStoredMatchAt?: Date | null;
+  accountTrackedSince?: Date | null;
   now?: Date;
 }
 
@@ -354,9 +362,33 @@ export function buildWeeklyReport(input: BuildWeeklyReportInput): WeeklyReportOu
   const currentRoundStats = buildRoundStatsSummary(currentWindowMatches, uniqueEvents);
   const previousRoundStats = buildRoundStatsSummary(previousWindowMatches, uniqueEvents);
 
-  const hasEnoughMatches =
+  let oldestStoredMatchDate: string | null = input.oldestStoredMatchAt
+    ? toLocalDateKey(input.oldestStoredMatchAt, timezone)
+    : null;
+  for (const m of competitiveMatches) {
+    const localDate = toLocalDateKey(m.startedAt, timezone);
+    if (oldestStoredMatchDate === null || localDate < oldestStoredMatchDate) {
+      oldestStoredMatchDate = localDate;
+    }
+  }
+
+  const trackedSinceDate = input.accountTrackedSince
+    ? toLocalDateKey(input.accountTrackedSince, timezone)
+    : null;
+  const previousWindowCovered =
+    (oldestStoredMatchDate !== null && oldestStoredMatchDate <= previousStartDate) ||
+    (trackedSinceDate !== null && trackedSinceDate <= previousStartDate);
+
+  const hasMinMatches =
     currentCombat.matchesCount >= WEEKLY_COMPARISON_MIN_MATCHES &&
     previousCombat.matchesCount >= WEEKLY_COMPARISON_MIN_MATCHES;
+
+  const hasEnoughMatches = hasMinMatches && previousWindowCovered;
+  const insufficientSampleReason = !hasMinMatches
+    ? `Menos de ${WEEKLY_COMPARISON_MIN_MATCHES} partidas válidas em uma das janelas.`
+    : !previousWindowCovered
+      ? 'Histórico armazenado não alcança o início da janela anterior.'
+      : null;
 
   const hasEnoughRoundStats =
     hasEnoughMatches &&
@@ -430,7 +462,13 @@ export function buildWeeklyReport(input: BuildWeeklyReportInput): WeeklyReportOu
           roundStatsMatchesCount: previousRoundStats.analyzedMatchesCount,
         },
       },
+      coverage: {
+        previousWindowCovered,
+        oldestStoredMatchDate,
+        requiredStartDate: previousStartDate,
+      },
       sufficientSample: hasEnoughMatches,
+      insufficientSampleReason,
       metrics: {
         winRate: buildComparisonMetric({
           current: currentCombat.winRate,
