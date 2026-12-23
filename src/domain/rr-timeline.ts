@@ -1,10 +1,17 @@
 import { getTodayLocalDate, shiftLocalDateKey, toLocalDateKey } from './timezone';
-import type { DailyRrEntry, MmrEvent, RrDailyTimeline, TodaySummary } from './types';
+import type {
+  DailyRrEntry,
+  MatchPlayerRecord,
+  MmrEvent,
+  RrDailyTimeline,
+  TodaySummary,
+} from './types';
 
 export const RR_TIMELINE_DAYS = 7;
 
 export interface ComputeDailyRrTimelineInput {
   mmrEvents: MmrEvent[];
+  matches?: MatchPlayerRecord[];
   todaySummary: Pick<TodaySummary, 'localDate' | 'rrNet' | 'matchesCount'>;
   timezone: string;
   now?: Date;
@@ -38,7 +45,7 @@ function computePastDayRrNet(dayEvents: MmrEvent[]): number {
  * timeline, and total stay consistent ("—" only when both are 0).
  */
 export function computeDailyRrTimeline(input: ComputeDailyRrTimelineInput): RrDailyTimeline {
-  const { mmrEvents, todaySummary, timezone, now = new Date() } = input;
+  const { mmrEvents, matches = [], todaySummary, timezone, now = new Date() } = input;
   const todayLocalDate = todaySummary.localDate || getTodayLocalDate(timezone, now);
 
   // Build rolling window keys from oldest (today - 6) to newest (today)
@@ -48,7 +55,7 @@ export function computeDailyRrTimeline(input: ComputeDailyRrTimelineInput): RrDa
   }
   const dateKeySet = new Set(dateKeys);
 
-  // Deduplicate by matchId and group by local date key
+  // Deduplicate MMR events by matchId and group by local date key
   const uniqueByMatch = new Map<string, MmrEvent>();
   for (const ev of mmrEvents) {
     if (!uniqueByMatch.has(ev.matchId)) {
@@ -63,6 +70,20 @@ export function computeDailyRrTimeline(input: ComputeDailyRrTimelineInput): RrDa
     const list = eventsByDate.get(key) ?? [];
     list.push(ev);
     eventsByDate.set(key, list);
+  }
+
+  // Deduplicate competitive non-remake matches by matchId and group by local date key
+  const seenCompetitiveMatchIds = new Set<string>();
+  const matchIdsByDate = new Map<string, Set<string>>();
+  for (const m of matches) {
+    if (m.queueId !== 'competitive' || m.isRemake) continue;
+    if (seenCompetitiveMatchIds.has(m.matchId)) continue;
+    seenCompetitiveMatchIds.add(m.matchId);
+    const key = toLocalDateKey(m.startedAt, timezone);
+    if (!dateKeySet.has(key)) continue;
+    const set = matchIdsByDate.get(key) ?? new Set<string>();
+    set.add(m.matchId);
+    matchIdsByDate.set(key, set);
   }
 
   const days: DailyRrEntry[] = dateKeys.map((localDate) => {
@@ -81,12 +102,17 @@ export function computeDailyRrTimeline(input: ComputeDailyRrTimelineInput): RrDa
       (a, b) => new Date(a.playedAt).getTime() - new Date(b.playedAt).getTime(),
     );
 
+    const dayMatchIds = new Set<string>(matchIdsByDate.get(localDate));
+    for (const ev of dayEvents) {
+      dayMatchIds.add(ev.matchId);
+    }
+
     if (dayEvents.length === 0) {
       return {
         localDate,
         isToday: false,
         rrNet: null,
-        matchesCount: 0,
+        matchesCount: dayMatchIds.size,
       };
     }
 
@@ -94,7 +120,7 @@ export function computeDailyRrTimeline(input: ComputeDailyRrTimelineInput): RrDa
       localDate,
       isToday: false,
       rrNet: computePastDayRrNet(dayEvents),
-      matchesCount: dayEvents.length,
+      matchesCount: dayMatchIds.size,
     };
   });
 
