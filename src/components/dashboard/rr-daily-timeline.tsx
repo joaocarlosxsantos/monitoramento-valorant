@@ -39,7 +39,13 @@ export function RrDailyTimelineCard({ timeline }: { timeline: RrDailyTimeline })
             const weekdayLabel = day.isToday
               ? 'Hoje'
               : formatWeekdayShortPtBr(day.localDate);
-            const valueText = day.rrNet === null ? '—' : formatSignedRr(day.rrNet);
+            const hasMatchesWithoutRr = day.rrNet === null && day.matchesCount > 0;
+            const valueText =
+              day.rrNet === null
+                ? hasMatchesWithoutRr
+                  ? 'Sem RR'
+                  : '—'
+                : formatSignedRr(day.rrNet);
 
             return (
               <div
@@ -66,16 +72,23 @@ export function RrDailyTimelineCard({ timeline }: { timeline: RrDailyTimeline })
                 </div>
 
                 <div
+                  title={
+                    hasMatchesWithoutRr
+                      ? 'Partidas registradas sem evento de RR na API'
+                      : undefined
+                  }
                   className={cn(
-                    'mt-1.5 font-mono text-lg font-bold tracking-tight tabular-nums sm:text-xl',
-                    getRrToneClass(day.rrNet),
+                    'mt-1.5 font-mono font-bold tracking-tight tabular-nums',
+                    hasMatchesWithoutRr
+                      ? 'text-sm text-slate-300 sm:text-base'
+                      : cn('text-lg sm:text-xl', getRrToneClass(day.rrNet)),
                   )}
                 >
                   {valueText}
                 </div>
 
                 <div className="mt-0.5 truncate text-[11px] text-slate-400 tabular-nums">
-                  {day.rrNet === null
+                  {day.rrNet === null && day.matchesCount === 0
                     ? 'Sem jogos'
                     : `${day.matchesCount} ${day.matchesCount === 1 ? 'jogo' : 'jogos'}`}
                 </div>
@@ -83,38 +96,58 @@ export function RrDailyTimelineCard({ timeline }: { timeline: RrDailyTimeline })
             );
           })}
 
-          <div
-            className={cn(
-              'min-w-0 rounded-lg border p-2.5 sm:p-3',
-              timeline.totalRrNet !== null && timeline.totalRrNet > 0
-                ? 'border-emerald-500/30 bg-emerald-500/[0.08]'
-                : timeline.totalRrNet !== null && timeline.totalRrNet < 0
-                  ? 'border-[#FF4655]/35 bg-[#FF4655]/[0.08]'
-                  : 'border-white/[0.14] bg-[#1A2232]/95',
-            )}
-          >
-            <div className="flex items-center justify-between gap-1 text-[11px]">
-              <span className="truncate font-bold uppercase tracking-wider text-slate-200">
-                Total
-              </span>
-              <span className="shrink-0 font-mono text-slate-400">7d</span>
-            </div>
+          {(() => {
+            const totalHasMatchesWithoutRr =
+              timeline.totalRrNet === null && timeline.totalMatchesCount > 0;
+            const totalValueText =
+              timeline.totalRrNet === null
+                ? totalHasMatchesWithoutRr
+                  ? 'Sem RR'
+                  : '—'
+                : formatSignedRr(timeline.totalRrNet);
 
-            <div
-              className={cn(
-                'mt-1.5 font-mono text-lg font-extrabold tracking-tight tabular-nums sm:text-xl',
-                getRrToneClass(timeline.totalRrNet),
-              )}
-            >
-              {timeline.totalRrNet === null ? '—' : formatSignedRr(timeline.totalRrNet)}
-            </div>
+            return (
+              <div
+                className={cn(
+                  'min-w-0 rounded-lg border p-2.5 sm:p-3',
+                  timeline.totalRrNet !== null && timeline.totalRrNet > 0
+                    ? 'border-emerald-500/30 bg-emerald-500/[0.08]'
+                    : timeline.totalRrNet !== null && timeline.totalRrNet < 0
+                      ? 'border-[#FF4655]/35 bg-[#FF4655]/[0.08]'
+                      : 'border-white/[0.14] bg-[#1A2232]/95',
+                )}
+              >
+                <div className="flex items-center justify-between gap-1 text-[11px]">
+                  <span className="truncate font-bold uppercase tracking-wider text-slate-200">
+                    Total
+                  </span>
+                  <span className="shrink-0 font-mono text-slate-400">7d</span>
+                </div>
 
-            <div className="mt-0.5 truncate text-[11px] text-slate-300 tabular-nums">
-              {timeline.totalRrNet === null
-                ? 'Sem jogos'
-                : `${timeline.totalMatchesCount} ${timeline.totalMatchesCount === 1 ? 'jogo' : 'jogos'}`}
-            </div>
-          </div>
+                <div
+                  title={
+                    totalHasMatchesWithoutRr
+                      ? 'Partidas registradas sem evento de RR na API'
+                      : undefined
+                  }
+                  className={cn(
+                    'mt-1.5 font-mono font-extrabold tracking-tight tabular-nums',
+                    totalHasMatchesWithoutRr
+                      ? 'text-sm text-slate-300 sm:text-base'
+                      : cn('text-lg sm:text-xl', getRrToneClass(timeline.totalRrNet)),
+                  )}
+                >
+                  {totalValueText}
+                </div>
+
+                <div className="mt-0.5 truncate text-[11px] text-slate-300 tabular-nums">
+                  {timeline.totalRrNet === null && timeline.totalMatchesCount === 0
+                    ? 'Sem jogos'
+                    : `${timeline.totalMatchesCount} ${timeline.totalMatchesCount === 1 ? 'jogo' : 'jogos'}`}
+                </div>
+              </div>
+            );
+          })()}
         </div>
       </div>
     </KiboCard>

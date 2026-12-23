@@ -27,6 +27,52 @@ function makeEvent(
   };
 }
 
+function makeMatch(
+  matchId: string,
+  startedAt: string,
+  overrides: Partial<MatchPlayerRecord> = {},
+): MatchPlayerRecord {
+  return {
+    matchId,
+    puuid: 'puuid-1',
+    region: 'br',
+    platform: 'pc',
+    queueId: 'competitive',
+    queueName: 'Competitive',
+    seasonId: 'act-3',
+    mapId: 'map-1',
+    mapName: 'Ascent',
+    startedAt,
+    durationMs: 2100000,
+    roundsPlayed: 22,
+    teamRedRounds: 9,
+    teamBlueRounds: 13,
+    winningTeam: 'Blue',
+    team: 'Blue',
+    won: true,
+    isDraw: false,
+    isRemake: false,
+    agentId: 'agent-jett',
+    agentName: 'Jett',
+    agentIconUrl: null,
+    tierIdAtMatch: 15,
+    kills: 20,
+    deaths: 14,
+    assists: 5,
+    score: 5200,
+    headshots: 18,
+    bodyshots: 35,
+    legshots: 4,
+    damageDealt: 3100,
+    damageReceived: 2100,
+    roundsWon: 13,
+    roundsLost: 9,
+    partyMembers: null,
+    roundStats: null,
+    ...overrides,
+  };
+}
+
 function buildTimeline(
   mmrEvents: MmrEvent[],
   timezone = 'America/Sao_Paulo',
@@ -268,5 +314,167 @@ describe('computeDailyRrTimeline', () => {
     // 2026-12-23 is Wednesday (quarta-feira)
     expect(formatWeekdayShortPtBr('2026-12-23').toLowerCase()).toBe('qua');
     expect(formatWeekdayShortPtBr('2026-12-20').toLowerCase()).toBe('dom');
+  });
+
+  it('mostra partidas competitivas em dias passados sem evento de RR com rrNet null sem alterar totalRrNet', () => {
+    const now = new Date('2026-12-23T18:00:00.000Z');
+    const events: MmrEvent[] = [
+      makeEvent('ev-20', '2026-12-20T18:00:00.000Z', 1320, 20),
+    ];
+    const matches: MatchPlayerRecord[] = [
+      // 17/12: 1 partida sem evento de RR
+      makeMatch('m-17-1', '2026-12-17T18:00:00.000Z'),
+      // 18/12: 4 partidas sem evento de RR
+      makeMatch('m-18-1', '2026-12-18T14:00:00.000Z'),
+      makeMatch('m-18-2', '2026-12-18T15:00:00.000Z'),
+      makeMatch('m-18-3', '2026-12-18T16:00:00.000Z'),
+      makeMatch('m-18-4', '2026-12-18T17:00:00.000Z'),
+    ];
+
+    const todaySummary = computeTodaySummary({
+      mmrEvents: events,
+      matches,
+      currentElo: 1320,
+      timezone: 'America/Sao_Paulo',
+      now,
+    });
+    const rrTimeline = computeDailyRrTimeline({
+      mmrEvents: events,
+      matches,
+      todaySummary,
+      timezone: 'America/Sao_Paulo',
+      now,
+    });
+
+    const day17 = rrTimeline.days.find((d) => d.localDate === '2026-12-17');
+    const day18 = rrTimeline.days.find((d) => d.localDate === '2026-12-18');
+    const day20 = rrTimeline.days.find((d) => d.localDate === '2026-12-20');
+
+    expect(day17?.rrNet).toBeNull();
+    expect(day17?.matchesCount).toBe(1);
+    expect(day18?.rrNet).toBeNull();
+    expect(day18?.matchesCount).toBe(4);
+    expect(day20?.rrNet).toBe(20);
+    expect(day20?.matchesCount).toBe(1);
+    expect(rrTimeline.totalRrNet).toBe(20);
+    expect(rrTimeline.totalMatchesCount).toBe(6);
+  });
+
+  it('retorna totalRrNet null e totalMatchesCount > 0 quando só há partidas passadas sem RR', () => {
+    const now = new Date('2026-12-23T18:00:00.000Z');
+    const matches: MatchPlayerRecord[] = [
+      makeMatch('m-17-1', '2026-12-17T18:00:00.000Z'),
+      makeMatch('m-18-1', '2026-12-18T15:00:00.000Z'),
+    ];
+
+    const todaySummary = computeTodaySummary({
+      mmrEvents: [],
+      matches,
+      currentElo: 1320,
+      timezone: 'America/Sao_Paulo',
+      now,
+    });
+    const rrTimeline = computeDailyRrTimeline({
+      mmrEvents: [],
+      matches,
+      todaySummary,
+      timezone: 'America/Sao_Paulo',
+      now,
+    });
+
+    expect(rrTimeline.totalRrNet).toBeNull();
+    expect(rrTimeline.totalMatchesCount).toBe(2);
+  });
+
+  it('usa a união de matchId sem duplicar quando o dia tem eventos de RR e partidas extras sem RR', () => {
+    const now = new Date('2026-12-23T18:00:00.000Z');
+    const events: MmrEvent[] = [
+      makeEvent('shared-1', '2026-12-19T14:00:00.000Z', 1320, 20),
+      makeEvent('event-only-2', '2026-12-19T15:00:00.000Z', 1305, -15),
+    ];
+    const matches: MatchPlayerRecord[] = [
+      // Mesmo matchId do evento (não deve duplicar)
+      makeMatch('shared-1', '2026-12-19T14:00:00.000Z'),
+      // Mesmo matchId repetido na lista de partidas (não deve duplicar)
+      makeMatch('shared-1', '2026-12-19T14:00:00.000Z'),
+      // Partida extra sem evento de RR
+      makeMatch('match-only-3', '2026-12-19T16:00:00.000Z'),
+    ];
+
+    const todaySummary = computeTodaySummary({
+      mmrEvents: events,
+      matches,
+      currentElo: 1305,
+      timezone: 'America/Sao_Paulo',
+      now,
+    });
+    const rrTimeline = computeDailyRrTimeline({
+      mmrEvents: events,
+      matches,
+      todaySummary,
+      timezone: 'America/Sao_Paulo',
+      now,
+    });
+
+    const day19 = rrTimeline.days.find((d) => d.localDate === '2026-12-19');
+    expect(day19?.rrNet).toBe(5);
+    expect(day19?.matchesCount).toBe(3);
+    expect(rrTimeline.totalMatchesCount).toBe(3);
+  });
+
+  it('ignora remakes e partidas não-competitivas em dias passados', () => {
+    const now = new Date('2026-12-23T18:00:00.000Z');
+    const matches: MatchPlayerRecord[] = [
+      makeMatch('remake-1', '2026-12-18T14:00:00.000Z', { isRemake: true }),
+      makeMatch('unrated-1', '2026-12-18T15:00:00.000Z', { queueId: 'unrated', queueName: 'Unrated' }),
+      makeMatch('dm-1', '2026-12-18T16:00:00.000Z', { queueId: 'deathmatch', queueName: 'Deathmatch' }),
+      makeMatch('comp-1', '2026-12-18T17:00:00.000Z'),
+    ];
+
+    const todaySummary = computeTodaySummary({
+      mmrEvents: [],
+      matches,
+      currentElo: 1300,
+      timezone: 'America/Sao_Paulo',
+      now,
+    });
+    const rrTimeline = computeDailyRrTimeline({
+      mmrEvents: [],
+      matches,
+      todaySummary,
+      timezone: 'America/Sao_Paulo',
+      now,
+    });
+
+    const day18 = rrTimeline.days.find((d) => d.localDate === '2026-12-18');
+    expect(day18?.rrNet).toBeNull();
+    expect(day18?.matchesCount).toBe(1);
+    expect(rrTimeline.totalMatchesCount).toBe(1);
+  });
+
+  it('mantém compatibilidade quando matches é omitido', () => {
+    const now = new Date('2026-12-23T18:00:00.000Z');
+    const events: MmrEvent[] = [
+      makeEvent('ev-21', '2026-12-21T18:00:00.000Z', 1318, 18),
+    ];
+
+    const todaySummary = computeTodaySummary({
+      mmrEvents: events,
+      matches: [],
+      currentElo: 1318,
+      timezone: 'America/Sao_Paulo',
+      now,
+    });
+    const rrTimeline = computeDailyRrTimeline({
+      mmrEvents: events,
+      todaySummary,
+      timezone: 'America/Sao_Paulo',
+      now,
+    });
+
+    expect(rrTimeline.days.find((d) => d.localDate === '2026-12-21')?.matchesCount).toBe(1);
+    expect(rrTimeline.days.find((d) => d.localDate === '2026-12-21')?.rrNet).toBe(18);
+    expect(rrTimeline.totalRrNet).toBe(18);
+    expect(rrTimeline.totalMatchesCount).toBe(1);
   });
 });

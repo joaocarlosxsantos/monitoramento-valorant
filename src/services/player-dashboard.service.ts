@@ -168,6 +168,7 @@ function assembleDashboardDto(input: {
   });
   const rrTimeline = computeDailyRrTimeline({
     mmrEvents: mergedMmrEvents,
+    matches: input.analyticsMatches ?? input.matches,
     todaySummary,
     timezone: input.timezone,
     now,
