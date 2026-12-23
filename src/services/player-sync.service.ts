@@ -202,7 +202,7 @@ export async function syncPlayerAccount(input: {
       status: isPartial ? 'partial' : 'ok',
       errorCode: null,
     }).catch((err) => {
-      logEvent('warn', 'db_upsert_account_failed', { reason: String(err) });
+      logEvent('warn', 'db_upsert_account_failed', { ...extractSafeDbErrorMeta(err) });
     });
 
     await Promise.all([

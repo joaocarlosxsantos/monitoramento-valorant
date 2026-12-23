@@ -291,4 +291,78 @@ describe('logging seguro de erros embrulhados (cause.code = 42703)', () => {
     expect(serialized).not.toContain('puuid-terceiro-999');
     expect(serialized).not.toContain('Failed query');
   });
+
+  it('syncPlayerAccount registra pgCode de cause.code sem vazar message, SQL nem parâmetros no upsert de conta', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const accountSql = 'INSERT INTO accounts (puuid, game_name, tag_line) VALUES ($1, $2, $3)';
+    const accountParams = 'puuid-conta-secreta-777 SecretAccount#BR9';
+    const cause = Object.assign(
+      new Error(`column "missing_col" does not exist: ${accountSql} -- params: ${accountParams}`),
+      { code: '42703' },
+    );
+    const wrappedErr = new Error(`Failed query: ${accountSql}\nparams: ${accountParams}`, {
+      cause,
+    });
+
+    mocks.getDbProviderHealth.mockResolvedValue(null);
+    mocks.upsertDbProviderHealth.mockResolvedValue(undefined);
+    mocks.acquireDbSyncLock.mockResolvedValue(true);
+    mocks.releaseDbSyncLock.mockResolvedValue(undefined);
+    mocks.upsertAccount.mockRejectedValue(wrappedErr);
+    mocks.upsertMmrEvents.mockResolvedValue(undefined);
+    mocks.upsertMatchesAndStats.mockResolvedValue(undefined);
+    mocks.upsertDailySnapshot.mockResolvedValue(undefined);
+    mocks.getMmrEventsSince.mockResolvedValue([]);
+
+    await syncPlayerAccount({
+      provider: {
+        name: 'henrikdev',
+        getAccountByPuuid: vi.fn(),
+        getAccountByRiotId: vi.fn().mockResolvedValue({
+          puuid: 'puuid-conta-secreta-777',
+          region: 'br',
+          platform: 'pc',
+          gameName: 'SecretAccount',
+          tagLine: 'BR9',
+          accountLevel: 50,
+          cardSmallUrl: null,
+          cardWideUrl: null,
+        }),
+        getCurrentMmr: vi.fn().mockResolvedValue({
+          currentTierId: 20,
+          currentTierName: 'Diamond 3',
+          currentRr: 10,
+          currentElo: 1710,
+          lastRrChange: 15,
+          peakTierId: null,
+          peakTierName: null,
+          peakSeasonShort: null,
+        }),
+        getMmrHistory: vi.fn().mockResolvedValue([]),
+        getRecentMatches: vi.fn().mockResolvedValue([]),
+      },
+      region: 'br',
+      platform: 'pc',
+      name: 'SecretAccount',
+      tag: 'BR9',
+      timezone: 'America/Sao_Paulo',
+      isManualSync: false,
+    });
+
+    const logs = warnSpy.mock.calls.map(([line]) => JSON.parse(String(line)));
+    const accountLog = logs.find((l) => l.event === 'db_upsert_account_failed');
+
+    expect(accountLog?.meta).toEqual({
+      errorName: 'Error',
+      pgCode: '42703',
+    });
+
+    const serialized = warnSpy.mock.calls.map(([line]) => String(line)).join('\n');
+    expect(serialized).not.toContain('Failed query');
+    expect(serialized).not.toContain('INSERT INTO accounts');
+    expect(serialized).not.toContain('missing_col');
+    expect(serialized).not.toContain('puuid-conta-secreta-777');
+    expect(serialized).not.toContain('SecretAccount');
+    expect(serialized).not.toContain('params:');
+  });
 });
