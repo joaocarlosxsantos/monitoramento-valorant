@@ -7,6 +7,7 @@ import { saveRecentAccount } from '@/components/search/recent-storage';
 import { KiboCard, KiboSkeleton, KiboTabs } from '@/components/ui/kibo-primitives';
 import { StaggerContainer, StaggerItem } from '@/components/ui/motion-primitives';
 import type { PlayerDashboardResponse } from '@/domain/types';
+import { DEFAULT_MATCHES_LIMIT, MATCHES_PAGE_STEP } from '@/domain/validators';
 import type { ApiErrorResponse } from '@/lib/errors';
 import { AgentsPerformanceTable } from './agents-performance-table';
 import { MapsPerformanceGrid } from './maps-performance-grid';
@@ -42,6 +43,9 @@ export function PlayerDashboardClient({
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
   const [isSyncing, setIsSyncing] = useState(false);
   const [cooldownSec, setCooldownSec] = useState(0);
+  const [currentLimit, setCurrentLimit] = useState(DEFAULT_MATCHES_LIMIT);
+  const [isLoadingMore, setIsLoadingMore] = useState(false);
+  const [loadMoreError, setLoadMoreError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<TabId>('matches');
   const tabsRef = useRef<HTMLDivElement | null>(null);
 
@@ -65,6 +69,8 @@ export function PlayerDashboardClient({
   const fetchDashboard = useCallback(async (signal?: AbortSignal) => {
     setLoading(true);
     setError(null);
+    setLoadMoreError(null);
+    setCurrentLimit(DEFAULT_MATCHES_LIMIT);
     const tz = getClientTimezone();
     const entryKey = buildSessionEntryKey(region, name, tag);
     const isFirstSessionEntry = !hasSessionEntered(entryKey);
@@ -153,7 +159,7 @@ export function PlayerDashboardClient({
       const res = await fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ tz }),
+        body: JSON.stringify({ tz, limit: currentLimit }),
       });
       const json = await res.json();
 
@@ -201,6 +207,39 @@ export function PlayerDashboardClient({
       setSyncMessage('Erro de rede ao sincronizar. Mantendo dados atuais.');
     } finally {
       setIsSyncing(false);
+    }
+  }
+
+  async function handleLoadMore() {
+    if (isLoadingMore || !data || !data.matchesPagination.hasMore) return;
+    setIsLoadingMore(true);
+    setLoadMoreError(null);
+    const tz = getClientTimezone();
+    const nextLimit = Math.min(
+      data.matchesPagination.limit + MATCHES_PAGE_STEP,
+      data.matchesPagination.maxLimit,
+    );
+
+    try {
+      const params = new URLSearchParams({ tz, limit: String(nextLimit) });
+      const url = `/api/player/${encodeURIComponent(region)}/${encodeURIComponent(name)}/${encodeURIComponent(tag)}?${params.toString()}`;
+      const res = await fetch(url, { cache: 'no-store' });
+      const json = await res.json();
+
+      if (!res.ok) {
+        const apiErr = json as ApiErrorResponse;
+        setLoadMoreError(apiErr.error?.message ?? 'Não foi possível carregar mais partidas.');
+        return;
+      }
+
+      const dto = json as PlayerDashboardResponse;
+      setData(dto);
+      setCurrentLimit(dto.matchesPagination.limit);
+      applyCooldownFromMeta(dto.meta.nextManualSyncAt);
+    } catch {
+      setLoadMoreError('Falha de conexão ao carregar mais partidas. Tente novamente.');
+    } finally {
+      setIsLoadingMore(false);
     }
   }
 
@@ -341,7 +380,16 @@ export function PlayerDashboardClient({
             ]}
           />
 
-          {activeTab === 'matches' && <MatchHistoryTable matches={data.recentMatches} />}
+          {activeTab === 'matches' && (
+            <MatchHistoryTable
+              matches={data.recentMatches}
+              hasMore={data.matchesPagination.hasMore}
+              maxLimit={data.matchesPagination.maxLimit}
+              isLoadingMore={isLoadingMore}
+              loadMoreError={loadMoreError}
+              onLoadMore={handleLoadMore}
+            />
+          )}
           {activeTab === 'agents' && <AgentsPerformanceTable agents={data.agents} />}
           {activeTab === 'maps' && <MapsPerformanceGrid maps={data.maps} />}
         </div>

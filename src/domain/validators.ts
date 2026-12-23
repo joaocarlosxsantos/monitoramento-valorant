@@ -55,17 +55,28 @@ export const PlayerPathParamsSchema = z.object({
   tag: RiotTagSchema,
 });
 
+export const MIN_MATCHES_LIMIT = 5;
+export const DEFAULT_MATCHES_LIMIT = 20;
+export const MAX_MATCHES_LIMIT = 100;
+export const MATCHES_PAGE_STEP = 20;
+
 export const PlayerQuerySchema = z.object({
   tz: TimezoneSchema.optional().default('America/Sao_Paulo'),
   queue: QueueFilterSchema.optional().default('competitive'),
-  limit: z.coerce.number().int().min(5).max(50).optional().default(20),
+  limit: z.coerce
+    .number()
+    .int()
+    .min(MIN_MATCHES_LIMIT)
+    .max(MAX_MATCHES_LIMIT)
+    .optional()
+    .default(DEFAULT_MATCHES_LIMIT),
   entry: z.enum(['0', '1']).optional(),
 });
 
 export const SyncRequestBodySchema = z
   .object({
     tz: TimezoneSchema.optional(),
-    limit: z.coerce.number().int().min(5).max(50).optional(),
+    limit: z.coerce.number().int().min(MIN_MATCHES_LIMIT).max(MAX_MATCHES_LIMIT).optional(),
   })
   .optional()
   .default({});

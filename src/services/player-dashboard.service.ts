@@ -5,6 +5,7 @@ import {
 } from '@/db/repositories/accounts.repo';
 import {
   getCompetitiveMatchesWithPartyData,
+  getMatchPlayerStatsSince,
   getRecentMatchPlayerStats,
 } from '@/db/repositories/matches.repo';
 import { getMmrEventsSince, getRecentMmrEvents } from '@/db/repositories/mmr.repo';
@@ -32,7 +33,7 @@ import type {
   Region,
   SyncStatus,
 } from '@/domain/types';
-import { normalizeRiotPart } from '@/domain/validators';
+import { MAX_MATCHES_LIMIT, normalizeRiotPart } from '@/domain/validators';
 import { getServerEnv } from '@/lib/env';
 import { AppError } from '@/lib/errors';
 import { extractSafeDbErrorMeta, logEvent } from '@/lib/logger';
@@ -48,6 +49,7 @@ import {
 import { enforceRateLimit } from './rate-limit.service';
 
 const TIMELINE_CUTOFF_MS = 8 * 24 * 60 * 60 * 1000;
+const TODAY_MATCHES_CUTOFF_MS = 48 * 60 * 60 * 1000;
 const PARTY_STATS_MATCH_LIMIT = 200;
 
 interface MemoryCacheEntry {
@@ -69,6 +71,23 @@ function mergeMmrEvents(primary: MmrEvent[], extra?: MmrEvent[]): MmrEvent[] {
   for (const ev of extra) {
     if (!byMatchId.has(ev.matchId)) {
       byMatchId.set(ev.matchId, ev);
+    }
+  }
+  return Array.from(byMatchId.values());
+}
+
+function mergeMatches(
+  primary: MatchPlayerRecord[],
+  extra?: MatchPlayerRecord[],
+): MatchPlayerRecord[] {
+  if (!extra || extra.length === 0) return primary;
+  const byMatchId = new Map<string, MatchPlayerRecord>();
+  for (const m of primary) {
+    byMatchId.set(m.matchId, m);
+  }
+  for (const m of extra) {
+    if (!byMatchId.has(m.matchId)) {
+      byMatchId.set(m.matchId, m);
     }
   }
   return Array.from(byMatchId.values());
@@ -119,9 +138,11 @@ function assembleDashboardDto(input: {
   mmrEvents: MmrEvent[];
   timelineMmrEvents?: MmrEvent[];
   matches: MatchPlayerRecord[];
+  todayMatches?: MatchPlayerRecord[];
   partyMatches?: MatchPlayerRecord[];
   timezone: string;
   limit: number;
+  hasMoreMatches?: boolean;
   dataSource: DataSource;
   syncStatus: SyncStatus;
   lastSyncedAt: Date | null;
@@ -132,9 +153,10 @@ function assembleDashboardDto(input: {
   const now = input.now ?? new Date();
   const rank = buildRankSummary(input.mmr);
   const mergedMmrEvents = mergeMmrEvents(input.mmrEvents, input.timelineMmrEvents);
+  const matchesForToday = mergeMatches(input.matches, input.todayMatches);
   const todaySummary = computeTodaySummary({
     mmrEvents: mergedMmrEvents,
-    matches: input.matches,
+    matches: matchesForToday,
     currentElo: input.mmr.currentElo,
     timezone: input.timezone,
     now,
@@ -153,7 +175,7 @@ function assembleDashboardDto(input: {
     .map((m) => ({ ...m, isRemake: isRemakeMatch(m, rrDeltaByMatchId.get(m.matchId)) }));
   const overviewCombat = computeCombatMetrics(windowedMatches);
   const overviewStreak = computeStreak(windowedMatches);
-  const rrHistory = buildRrTimeline(input.mmrEvents, input.matches, input.timezone, now);
+  const rrHistory = buildRrTimeline(input.mmrEvents, matchesForToday, input.timezone, now);
   const agents = aggregateByAgent(windowedMatches);
   const maps = aggregateByMap(windowedMatches);
   const partyStats = aggregatePartyStats({
@@ -161,6 +183,9 @@ function assembleDashboardDto(input: {
     mmrEvents: mergedMmrEvents,
   });
   const recentMatches = buildMatchHistoryItems(windowedMatches, mergedMmrEvents, input.timezone, now);
+  const hasMore =
+    input.limit < MAX_MATCHES_LIMIT &&
+    (input.hasMoreMatches ?? input.matches.length > input.limit);
 
   return {
     meta: {
@@ -189,6 +214,11 @@ function assembleDashboardDto(input: {
     maps,
     partyStats,
     recentMatches,
+    matchesPagination: {
+      limit: input.limit,
+      maxLimit: MAX_MATCHES_LIMIT,
+      hasMore,
+    },
   };
 }
 
@@ -221,17 +251,31 @@ export async function getPlayerDashboard(input: {
 
   if (dbAccount) {
     const timelineSince = new Date(Date.now() - TIMELINE_CUTOFF_MS);
-    const [dbEvents, dbTimelineEvents, dbMatches, dbPartyMatches] = await Promise.all([
-      getRecentMmrEvents(dbAccount.puuid, 30).catch(() => []),
+    const todaySince = new Date(Date.now() - TODAY_MATCHES_CUTOFF_MS);
+    const [dbEvents, dbTimelineEvents, dbMatches, dbTodayMatches, dbPartyMatches] = await Promise.all([
+      getRecentMmrEvents(dbAccount.puuid, Math.max(30, input.limit)).catch(() => []),
       getMmrEventsSince(dbAccount.puuid, timelineSince).catch(() => []),
       getRecentMatchPlayerStats({
         puuid: dbAccount.puuid,
         region: dbAccount.region as Region,
         platform,
         queue: input.queue,
-        limit: Math.max(input.limit, 20),
+        limit: input.limit + 1,
       }).catch((err) => {
         logEvent('warn', 'db_read_recent_matches_failed', {
+          source: 'dashboard',
+          ...extractSafeDbErrorMeta(err),
+        });
+        return [];
+      }),
+      getMatchPlayerStatsSince({
+        puuid: dbAccount.puuid,
+        region: dbAccount.region as Region,
+        platform,
+        queue: 'competitive',
+        since: todaySince,
+      }).catch((err) => {
+        logEvent('warn', 'db_read_today_matches_failed', {
           source: 'dashboard',
           ...extractSafeDbErrorMeta(err),
         });
@@ -261,9 +305,11 @@ export async function getPlayerDashboard(input: {
       mmrEvents: dbEvents,
       timelineMmrEvents: dbTimelineEvents,
       matches: dbMatches,
+      todayMatches: dbTodayMatches,
       partyMatches: dbPartyMatches,
       timezone: input.timezone,
       limit: input.limit,
+      hasMoreMatches: dbMatches.length > input.limit,
       dataSource: 'db',
       syncStatus: isFresh ? 'fresh' : 'stale',
       lastSyncedAt: dbAccount.lastSyncedAt,
@@ -456,28 +502,60 @@ export async function forceSyncPlayerDashboard(input: {
     const syncedAt = synced.syncedAt ?? new Date();
     const timelineMmrEvents = synced.timelineMmrEvents ?? synced.mmrEvents ?? [];
     const syncedMatches = synced.matches ?? [];
-    const dbPartyMatches = dbAccount
-      ? await getCompetitiveMatchesWithPartyData({
-          puuid: synced.account.puuid,
-          region: synced.account.region,
-          platform,
-          limit: PARTY_STATS_MATCH_LIMIT,
-        }).catch((err) => {
-          logEvent('warn', 'db_read_party_matches_failed', {
-            source: 'force_sync',
-            ...extractSafeDbErrorMeta(err),
-          });
-          return [];
-        })
-      : [];
+    const todaySince = new Date(syncedAt.getTime() - TODAY_MATCHES_CUTOFF_MS);
+    const [dbEvents, dbMatches, dbTodayMatches, dbPartyMatches] = dbAccount
+      ? await Promise.all([
+          getRecentMmrEvents(synced.account.puuid, Math.max(30, input.limit)).catch(() => []),
+          getRecentMatchPlayerStats({
+            puuid: synced.account.puuid,
+            region: synced.account.region,
+            platform,
+            queue: 'competitive',
+            limit: input.limit + 1,
+          }).catch((err) => {
+            logEvent('warn', 'db_read_recent_matches_failed', {
+              source: 'force_sync',
+              ...extractSafeDbErrorMeta(err),
+            });
+            return [];
+          }),
+          getMatchPlayerStatsSince({
+            puuid: synced.account.puuid,
+            region: synced.account.region,
+            platform,
+            queue: 'competitive',
+            since: todaySince,
+          }).catch((err) => {
+            logEvent('warn', 'db_read_today_matches_failed', {
+              source: 'force_sync',
+              ...extractSafeDbErrorMeta(err),
+            });
+            return [];
+          }),
+          getCompetitiveMatchesWithPartyData({
+            puuid: synced.account.puuid,
+            region: synced.account.region,
+            platform,
+            limit: PARTY_STATS_MATCH_LIMIT,
+          }).catch((err) => {
+            logEvent('warn', 'db_read_party_matches_failed', {
+              source: 'force_sync',
+              ...extractSafeDbErrorMeta(err),
+            });
+            return [];
+          }),
+        ])
+      : [[], [], [], []];
+    const effectiveEvents = dbEvents.length > 0 ? dbEvents : (synced.mmrEvents ?? []);
+    const effectiveMatches = dbMatches.length > 0 ? dbMatches : syncedMatches;
     const partyMatches = dbPartyMatches.length > 0 ? dbPartyMatches : syncedMatches;
 
     memoryDashboardCache.set(memKey, {
       account: synced.account,
       mmr: synced.mmr,
-      mmrEvents: synced.mmrEvents ?? [],
+      mmrEvents: effectiveEvents,
       timelineMmrEvents,
-      matches: syncedMatches,
+      matches: effectiveMatches,
       syncedAt,
       lastManualSyncAt: syncedAt,
     });
@@ -487,12 +565,14 @@ export async function forceSyncPlayerDashboard(input: {
       dto: assembleDashboardDto({
         account: synced.account,
         mmr: synced.mmr,
-        mmrEvents: synced.mmrEvents ?? [],
+        mmrEvents: effectiveEvents,
         timelineMmrEvents,
-        matches: syncedMatches,
+        matches: effectiveMatches,
+        todayMatches: dbTodayMatches,
         partyMatches,
         timezone: input.timezone,
         limit: input.limit,
+        hasMoreMatches: effectiveMatches.length > input.limit,
         dataSource: 'synced',
         syncStatus: 'fresh',
         lastSyncedAt: syncedAt,
@@ -517,17 +597,31 @@ export async function forceSyncPlayerDashboard(input: {
       });
 
       const timelineSince = new Date(Date.now() - TIMELINE_CUTOFF_MS);
-      const [dbEvents, dbTimelineEvents, dbMatches, dbPartyMatches] = await Promise.all([
-        getRecentMmrEvents(dbAccount.puuid, 30).catch(() => []),
+      const todaySince = new Date(Date.now() - TODAY_MATCHES_CUTOFF_MS);
+      const [dbEvents, dbTimelineEvents, dbMatches, dbTodayMatches, dbPartyMatches] = await Promise.all([
+        getRecentMmrEvents(dbAccount.puuid, Math.max(30, input.limit)).catch(() => []),
         getMmrEventsSince(dbAccount.puuid, timelineSince).catch(() => []),
         getRecentMatchPlayerStats({
           puuid: dbAccount.puuid,
           region: dbAccount.region as Region,
           platform,
           queue: 'competitive',
-          limit: Math.max(input.limit, 20),
+          limit: input.limit + 1,
         }).catch((dbErr) => {
           logEvent('warn', 'db_read_recent_matches_failed', {
+            source: 'force_sync_fallback',
+            ...extractSafeDbErrorMeta(dbErr),
+          });
+          return [];
+        }),
+        getMatchPlayerStatsSince({
+          puuid: dbAccount.puuid,
+          region: dbAccount.region as Region,
+          platform,
+          queue: 'competitive',
+          since: todaySince,
+        }).catch((dbErr) => {
+          logEvent('warn', 'db_read_today_matches_failed', {
             source: 'force_sync_fallback',
             ...extractSafeDbErrorMeta(dbErr),
           });
@@ -555,9 +649,11 @@ export async function forceSyncPlayerDashboard(input: {
           mmrEvents: dbEvents,
           timelineMmrEvents: dbTimelineEvents,
           matches: dbMatches,
+          todayMatches: dbTodayMatches,
           partyMatches: dbPartyMatches,
           timezone: input.timezone,
           limit: input.limit,
+          hasMoreMatches: dbMatches.length > input.limit,
           dataSource: 'cache-fallback',
           syncStatus: 'stale',
           lastSyncedAt: dbAccount.lastSyncedAt,
