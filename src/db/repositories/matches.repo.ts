@@ -1,5 +1,5 @@
 import 'server-only';
-import { and, desc, eq, gte, isNotNull, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, isNotNull, sql } from 'drizzle-orm';
 import type {
   MatchPlayerRecord,
   MatchRoundStats,
@@ -332,4 +332,23 @@ export async function getCompetitiveMatchesForAnalytics(input: {
     .limit(input.limit ?? 200);
 
   return rows.map((row) => mapStatsRowToRecord(row, input.region, input.platform));
+}
+
+export async function getOldestCompetitiveMatchPlayedAt(puuid: string): Promise<Date | null> {
+  const db = getDb();
+  if (!db) return null;
+
+  const rows = await db
+    .select({ playedAt: matchPlayerStats.playedAt })
+    .from(matchPlayerStats)
+    .where(
+      and(
+        eq(matchPlayerStats.puuid, puuid),
+        eq(matchPlayerStats.queueId, 'competitive'),
+      ),
+    )
+    .orderBy(asc(matchPlayerStats.playedAt))
+    .limit(1);
+
+  return rows[0]?.playedAt ?? null;
 }

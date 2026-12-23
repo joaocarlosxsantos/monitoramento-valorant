@@ -15,6 +15,7 @@ export interface ComputeDailyRrTimelineInput {
   todaySummary: Pick<TodaySummary, 'localDate' | 'rrNet' | 'matchesCount'>;
   timezone: string;
   now?: Date;
+  daysCount?: number;
 }
 
 /**
@@ -45,12 +46,20 @@ function computePastDayRrNet(dayEvents: MmrEvent[]): number {
  * timeline, and total stay consistent ("—" only when both are 0).
  */
 export function computeDailyRrTimeline(input: ComputeDailyRrTimelineInput): RrDailyTimeline {
-  const { mmrEvents, matches = [], todaySummary, timezone, now = new Date() } = input;
+  const {
+    mmrEvents,
+    matches = [],
+    todaySummary,
+    timezone,
+    now = new Date(),
+    daysCount = RR_TIMELINE_DAYS,
+  } = input;
+  const effectiveDaysCount = Math.max(1, Math.trunc(daysCount));
   const todayLocalDate = todaySummary.localDate || getTodayLocalDate(timezone, now);
 
-  // Build rolling window keys from oldest (today - 6) to newest (today)
+  // Build rolling window keys from oldest (today - (daysCount - 1)) to newest (today)
   const dateKeys: string[] = [];
-  for (let offset = -(RR_TIMELINE_DAYS - 1); offset <= 0; offset++) {
+  for (let offset = -(effectiveDaysCount - 1); offset <= 0; offset++) {
     dateKeys.push(shiftLocalDateKey(todayLocalDate, offset));
   }
   const dateKeySet = new Set(dateKeys);

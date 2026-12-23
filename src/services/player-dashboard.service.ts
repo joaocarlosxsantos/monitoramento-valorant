@@ -7,6 +7,7 @@ import {
   getCompetitiveMatchesForAnalytics,
   getCompetitiveMatchesWithPartyData,
   getMatchPlayerStatsSince,
+  getOldestCompetitiveMatchPlayedAt,
   getRecentMatchPlayerStats,
 } from '@/db/repositories/matches.repo';
 import { getMmrEventsSince, getRecentMmrEvents } from '@/db/repositories/mmr.repo';
@@ -24,6 +25,11 @@ import { buildRoundStatsSummary } from '@/domain/round-stats';
 import { computeDailyRrTimeline } from '@/domain/rr-timeline';
 import { buildTimePerformanceSummary } from '@/domain/time-performance';
 import { computeTodaySummary } from '@/domain/today-summary';
+import {
+  buildWeeklyReport,
+  WEEKLY_REPORT_TIMEZONE,
+  type WeeklyReportOutput,
+} from '@/domain/weekly-report';
 import type {
   AccountProfile,
   DataSource,
@@ -52,6 +58,7 @@ import {
 import { enforceRateLimit } from './rate-limit.service';
 
 const TIMELINE_CUTOFF_MS = 8 * 24 * 60 * 60 * 1000;
+const WEEKLY_REPORT_CUTOFF_MS = 16 * 24 * 60 * 60 * 1000;
 const TODAY_MATCHES_CUTOFF_MS = 48 * 60 * 60 * 1000;
 const PARTY_STATS_MATCH_LIMIT = 200;
 const TIME_PERFORMANCE_MATCH_LIMIT = 200;
@@ -64,6 +71,7 @@ interface MemoryCacheEntry {
   matches: MatchPlayerRecord[];
   syncedAt: Date;
   lastManualSyncAt: Date | null;
+  isPartial?: boolean;
 }
 
 function mergeMmrEvents(primary: MmrEvent[], extra?: MmrEvent[]): MmrEvent[] {
@@ -98,6 +106,28 @@ function mergeMatches(
 }
 
 const memoryDashboardCache = new Map<string, MemoryCacheEntry>();
+const mcpSyncFailureTimestamps = new Map<string, number>();
+
+function recordMcpSyncFailureTimestamp(keys: string[], at: Date = new Date()): void {
+  const ts = at.getTime();
+  for (const key of keys) {
+    if (key) mcpSyncFailureTimestamps.set(key, ts);
+  }
+}
+
+function getMcpSyncFailureCooldownRemaining(keys: string[]): number {
+  const { SYNC_MANUAL_COOLDOWN_SECONDS } = getServerEnv();
+  const nowMs = Date.now();
+  let lastTs = 0;
+  for (const key of keys) {
+    const ts = mcpSyncFailureTimestamps.get(key) ?? 0;
+    if (ts > lastTs) lastTs = ts;
+  }
+  if (lastTs === 0) return 0;
+  const elapsedSec = (nowMs - lastTs) / 1000;
+  if (elapsedSec >= SYNC_MANUAL_COOLDOWN_SECONDS) return 0;
+  return Math.ceil(SYNC_MANUAL_COOLDOWN_SECONDS - elapsedSec);
+}
 
 // Cold miss = live account with no DB or memory snapshot, so it must hit HenrikDev.
 async function enforceColdMissLimit(clientIp: string | undefined): Promise<void> {
@@ -415,6 +445,7 @@ export async function getPlayerDashboard(input: {
             matches: synced.matches ?? [],
             syncedAt: synced.syncedAt ?? new Date(),
             lastManualSyncAt: latestMem?.lastManualSyncAt ?? memCached.lastManualSyncAt,
+            isPartial: Boolean(synced.isPartial),
           });
         }
       },
@@ -447,6 +478,7 @@ export async function getPlayerDashboard(input: {
       matches: synced.matches ?? [],
       syncedAt: synced.syncedAt ?? new Date(),
       lastManualSyncAt: null,
+      isPartial: Boolean(synced.isPartial),
     };
     memoryDashboardCache.set(memKey, entry);
 
@@ -602,6 +634,7 @@ export async function forceSyncPlayerDashboard(input: {
       matches: effectiveMatches,
       syncedAt,
       lastManualSyncAt: syncedAt,
+      isPartial: Boolean(synced.isPartial),
     });
 
     return {
@@ -744,6 +777,380 @@ export async function forceSyncPlayerDashboard(input: {
       };
     }
 
+    throw mapProviderErrorToAppError(err);
+  }
+}
+
+function toSafeWeeklyStaleReason(err: unknown): string {
+  if (err instanceof ProviderError) {
+    switch (err.code) {
+      case 'NOT_FOUND':
+        return 'Conta não encontrada na API externa; exibindo dados salvos.';
+      case 'RATE_LIMITED':
+        return 'API externa temporariamente limitada; exibindo dados salvos.';
+      case 'TIMEOUT':
+        return 'Tempo limite excedido na API externa; exibindo dados salvos.';
+      default:
+        return 'API externa temporariamente indisponível; exibindo dados salvos.';
+    }
+  }
+  if (err instanceof AppError && (err.code === 'RATE_LIMITED' || err.code === 'SYNC_COOLDOWN')) {
+    return 'Limite temporário de sincronização atingido; exibindo dados salvos.';
+  }
+  return 'Falha ao atualizar os dados agora; exibindo dados salvos.';
+}
+
+const PARTIAL_SYNC_STALE_REASON = 'Sincronização parcial: parte dos dados externos falhou.';
+const DB_READ_FAILED_STALE_REASON =
+  'Falha ao ler histórico salvo no banco; dados podem estar incompletos.';
+
+async function readDbWeeklyWindow(
+  account: AccountProfile,
+  windowSince: Date,
+): Promise<{
+  mmrEvents: MmrEvent[];
+  matches: MatchPlayerRecord[];
+  oldestMatchPlayedAt: Date | null;
+  dbReadFailed: boolean;
+}> {
+  let dbReadFailed = false;
+  const [mmrEvents, matches, oldestMatchPlayedAt] = await Promise.all([
+    getMmrEventsSince(account.puuid, windowSince).catch((err) => {
+      dbReadFailed = true;
+      logEvent('warn', 'db_read_weekly_mmr_events_failed', {
+        source: 'mcp_weekly_report',
+        ...extractSafeDbErrorMeta(err),
+      });
+      return [];
+    }),
+    getMatchPlayerStatsSince({
+      puuid: account.puuid,
+      region: account.region,
+      platform: account.platform,
+      queue: 'competitive',
+      since: windowSince,
+    }).catch((err) => {
+      dbReadFailed = true;
+      logEvent('warn', 'db_read_weekly_matches_failed', {
+        source: 'mcp_weekly_report',
+        ...extractSafeDbErrorMeta(err),
+      });
+      return [];
+    }),
+    getOldestCompetitiveMatchPlayedAt(account.puuid).catch((err) => {
+      dbReadFailed = true;
+      logEvent('warn', 'db_read_weekly_oldest_match_failed', {
+        source: 'mcp_weekly_report',
+        ...extractSafeDbErrorMeta(err),
+      });
+      return null;
+    }),
+  ]);
+  return { mmrEvents, matches, oldestMatchPlayedAt, dbReadFailed };
+}
+
+export async function getPlayerWeeklyReport(input: {
+  region: Region;
+  name: string;
+  tag: string;
+  clientIp?: string;
+  now?: Date;
+}): Promise<WeeklyReportOutput> {
+  const provider = selectValorantProvider();
+  const { SYNC_FRESH_TTL_SECONDS } = getServerEnv();
+  const platform: Platform = 'pc';
+  const now = input.now ?? new Date();
+  const windowSince = new Date(now.getTime() - WEEKLY_REPORT_CUTOFF_MS);
+
+  const dbAccount = await findAccountByLookup({
+    platform,
+    name: input.name,
+    tag: input.tag,
+  }).catch((err) => {
+    logEvent('warn', 'db_read_weekly_account_failed', {
+      source: 'mcp_weekly_report',
+      ...extractSafeDbErrorMeta(err),
+    });
+    return null;
+  });
+
+  const memKey = cacheKey(input.name, input.tag);
+  const memCached = memoryDashboardCache.get(memKey);
+
+  const loadStoredWindow = async (): Promise<{
+    account: AccountProfile;
+    mmr: MmrSnapshot;
+    mmrEvents: MmrEvent[];
+    matches: MatchPlayerRecord[];
+    lastSyncedAt: Date | null;
+    oldestStoredMatchAt: Date | null;
+    accountTrackedSince: Date | null;
+    dbReadFailed: boolean;
+  }> => {
+    if (dbAccount) {
+      const profile = accountRowToProfile(dbAccount);
+      const dbData = await readDbWeeklyWindow(profile, windowSince);
+      return {
+        account: profile,
+        mmr: accountRowToMmr(dbAccount),
+        mmrEvents: dbData.mmrEvents,
+        matches: dbData.matches,
+        lastSyncedAt: dbAccount.lastSyncedAt,
+        oldestStoredMatchAt: dbData.oldestMatchPlayedAt,
+        accountTrackedSince: dbAccount.createdAt,
+        dbReadFailed: dbData.dbReadFailed,
+      };
+    }
+    return {
+      account: memCached!.account,
+      mmr: memCached!.mmr,
+      mmrEvents: mergeMmrEvents(memCached!.mmrEvents, memCached!.timelineMmrEvents),
+      matches: memCached!.matches,
+      lastSyncedAt: memCached!.syncedAt,
+      oldestStoredMatchAt: null,
+      accountTrackedSince: null,
+      dbReadFailed: false,
+    };
+  };
+
+  if (dbAccount || memCached) {
+    const knownAccount = dbAccount ? accountRowToProfile(dbAccount) : memCached!.account;
+    const lastSyncedAt = dbAccount ? dbAccount.lastSyncedAt : memCached!.syncedAt;
+    const lastManualSyncAt = dbAccount ? dbAccount.lastManualSyncAt : memCached!.lastManualSyncAt;
+    const isFresh =
+      lastSyncedAt !== null &&
+      now.getTime() - lastSyncedAt.getTime() < SYNC_FRESH_TTL_SECONDS * 1000;
+
+    if (isFresh) {
+      const stored = await loadStoredWindow();
+      const isPartialStored = dbAccount
+        ? dbAccount.lastSyncStatus === 'partial'
+        : Boolean(memCached?.isPartial);
+      const stale = stored.dbReadFailed || isPartialStored;
+      const staleReason = stored.dbReadFailed
+        ? DB_READ_FAILED_STALE_REASON
+        : isPartialStored
+          ? PARTIAL_SYNC_STALE_REASON
+          : null;
+
+      return buildWeeklyReport({
+        account: stored.account,
+        mmr: stored.mmr,
+        mmrEvents: stored.mmrEvents,
+        matches: stored.matches,
+        lastSyncedAt: stored.lastSyncedAt,
+        oldestStoredMatchAt: stored.oldestStoredMatchAt,
+        accountTrackedSince: stored.accountTrackedSince,
+        stale,
+        staleReason,
+        now,
+      });
+    }
+
+    const cooldownKeys = dbAccount ? [dbAccount.puuid, memKey] : [memKey];
+    const remainingCooldown = Math.max(
+      getMcpSyncFailureCooldownRemaining(cooldownKeys),
+      getManualSyncCooldownRemaining(cooldownKeys, lastManualSyncAt),
+    );
+    if (remainingCooldown > 0) {
+      const stored = await loadStoredWindow();
+      return buildWeeklyReport({
+        account: stored.account,
+        mmr: stored.mmr,
+        mmrEvents: stored.mmrEvents,
+        matches: stored.matches,
+        lastSyncedAt: stored.lastSyncedAt,
+        oldestStoredMatchAt: stored.oldestStoredMatchAt,
+        accountTrackedSince: stored.accountTrackedSince,
+        stale: true,
+        staleReason: stored.dbReadFailed
+          ? DB_READ_FAILED_STALE_REASON
+          : 'Aguardando intervalo entre tentativas de sincronização; exibindo dados salvos.',
+        now,
+      });
+    }
+
+    try {
+      const synced = await syncPlayerAccount({
+        provider,
+        region: knownAccount.region,
+        platform,
+        name: knownAccount.gameName,
+        tag: knownAccount.tagLine,
+        knownAccount,
+        timezone: WEEKLY_REPORT_TIMEZONE,
+        isManualSync: false,
+      });
+
+      if (synced.status === 'already_syncing') {
+        const stored = await loadStoredWindow();
+        return buildWeeklyReport({
+          account: stored.account,
+          mmr: stored.mmr,
+          mmrEvents: stored.mmrEvents,
+          matches: stored.matches,
+          lastSyncedAt: stored.lastSyncedAt,
+          oldestStoredMatchAt: stored.oldestStoredMatchAt,
+          accountTrackedSince: stored.accountTrackedSince,
+          stale: true,
+          staleReason: stored.dbReadFailed
+            ? DB_READ_FAILED_STALE_REASON
+            : 'Sincronização já em andamento; exibindo dados salvos.',
+          now,
+        });
+      }
+
+      if (!synced.account || !synced.mmr) {
+        const stored = await loadStoredWindow();
+        return buildWeeklyReport({
+          account: stored.account,
+          mmr: stored.mmr,
+          mmrEvents: stored.mmrEvents,
+          matches: stored.matches,
+          lastSyncedAt: stored.lastSyncedAt,
+          oldestStoredMatchAt: stored.oldestStoredMatchAt,
+          accountTrackedSince: stored.accountTrackedSince,
+          stale: true,
+          staleReason: stored.dbReadFailed
+            ? DB_READ_FAILED_STALE_REASON
+            : 'Falha ao atualizar os dados agora; exibindo dados salvos.',
+          now,
+        });
+      }
+
+      const syncedAt = synced.syncedAt ?? now;
+      const syncedEvents = mergeMmrEvents(synced.mmrEvents ?? [], synced.timelineMmrEvents);
+      const syncedMatches = synced.matches ?? [];
+
+      let effectiveEvents = syncedEvents;
+      let effectiveMatches = syncedMatches;
+      let oldestStoredMatchAt: Date | null = null;
+      let dbReadFailed = false;
+
+      if (dbAccount) {
+        const dbData = await readDbWeeklyWindow(synced.account, windowSince);
+        effectiveEvents = mergeMmrEvents(syncedEvents, dbData.mmrEvents);
+        effectiveMatches = mergeMatches(syncedMatches, dbData.matches);
+        oldestStoredMatchAt = dbData.oldestMatchPlayedAt;
+        dbReadFailed = dbData.dbReadFailed;
+      } else if (memCached) {
+        effectiveEvents = mergeMmrEvents(
+          syncedEvents,
+          mergeMmrEvents(memCached.mmrEvents, memCached.timelineMmrEvents),
+        );
+        effectiveMatches = mergeMatches(syncedMatches, memCached.matches);
+        const latestMem = memoryDashboardCache.get(memKey);
+        memoryDashboardCache.set(memKey, {
+          account: synced.account,
+          mmr: synced.mmr,
+          mmrEvents: synced.mmrEvents ?? [],
+          timelineMmrEvents: effectiveEvents,
+          matches: effectiveMatches,
+          syncedAt,
+          lastManualSyncAt: latestMem?.lastManualSyncAt ?? memCached.lastManualSyncAt,
+          isPartial: Boolean(synced.isPartial),
+        });
+      }
+
+      const stale = dbReadFailed || Boolean(synced.isPartial);
+      const staleReason = dbReadFailed
+        ? DB_READ_FAILED_STALE_REASON
+        : synced.isPartial
+          ? PARTIAL_SYNC_STALE_REASON
+          : null;
+
+      return buildWeeklyReport({
+        account: synced.account,
+        mmr: synced.mmr,
+        mmrEvents: effectiveEvents,
+        matches: effectiveMatches,
+        lastSyncedAt: syncedAt,
+        oldestStoredMatchAt,
+        accountTrackedSince: dbAccount ? dbAccount.createdAt : null,
+        stale,
+        staleReason,
+        now,
+      });
+    } catch (err) {
+      // MCP failure throttles only MCP retries; never blocks the website's manual sync button.
+      recordMcpSyncFailureTimestamp(cooldownKeys, new Date());
+
+      const stored = await loadStoredWindow();
+      return buildWeeklyReport({
+        account: stored.account,
+        mmr: stored.mmr,
+        mmrEvents: stored.mmrEvents,
+        matches: stored.matches,
+        lastSyncedAt: stored.lastSyncedAt,
+        oldestStoredMatchAt: stored.oldestStoredMatchAt,
+        accountTrackedSince: stored.accountTrackedSince,
+        stale: true,
+        staleReason: stored.dbReadFailed ? DB_READ_FAILED_STALE_REASON : toSafeWeeklyStaleReason(err),
+        now,
+      });
+    }
+  }
+
+  // Cold miss: enforce existing cold-miss limit and wait for initial sync.
+  await enforceColdMissLimit(input.clientIp);
+
+  try {
+    const synced = await syncPlayerAccount({
+      provider,
+      region: input.region,
+      platform,
+      name: input.name,
+      tag: input.tag,
+      timezone: WEEKLY_REPORT_TIMEZONE,
+      isManualSync: false,
+    });
+
+    if (synced.status === 'already_syncing' || !synced.account || !synced.mmr) {
+      throw new AppError(
+        'UPSTREAM_UNAVAILABLE',
+        'Sincronização em andamento. Tente novamente em instantes.',
+        503,
+      );
+    }
+
+    const syncedAt = synced.syncedAt ?? now;
+    const syncedEvents = mergeMmrEvents(synced.mmrEvents ?? [], synced.timelineMmrEvents);
+    const syncedMatches = synced.matches ?? [];
+    const dbData = await readDbWeeklyWindow(synced.account, windowSince);
+    const effectiveEvents = mergeMmrEvents(syncedEvents, dbData.mmrEvents);
+    const effectiveMatches = mergeMatches(syncedMatches, dbData.matches);
+
+    memoryDashboardCache.set(memKey, {
+      account: synced.account,
+      mmr: synced.mmr,
+      mmrEvents: synced.mmrEvents ?? [],
+      timelineMmrEvents: effectiveEvents,
+      matches: effectiveMatches,
+      syncedAt,
+      lastManualSyncAt: null,
+      isPartial: Boolean(synced.isPartial),
+    });
+
+    const stale = dbData.dbReadFailed || Boolean(synced.isPartial);
+    const staleReason = dbData.dbReadFailed
+      ? DB_READ_FAILED_STALE_REASON
+      : synced.isPartial
+        ? PARTIAL_SYNC_STALE_REASON
+        : null;
+
+    return buildWeeklyReport({
+      account: synced.account,
+      mmr: synced.mmr,
+      mmrEvents: effectiveEvents,
+      matches: effectiveMatches,
+      lastSyncedAt: syncedAt,
+      oldestStoredMatchAt: dbData.oldestMatchPlayedAt,
+      accountTrackedSince: null,
+      stale,
+      staleReason,
+      now,
+    });
+  } catch (err) {
     throw mapProviderErrorToAppError(err);
   }
 }

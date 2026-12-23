@@ -61,6 +61,30 @@ Aplicação web pública para acompanhar o **Resumo de Hoje** (saldo de RR ganho
 | `npm run db:generate` | Gera migrations SQL do Drizzle |
 | `npm run db:push` | Sincroniza o schema Drizzle no Neon Postgres |
 
+## Servidor MCP (somente leitura)
+
+O ValPulse expõe um endpoint MCP stateless (Streamable HTTP, JSON-RPC 2.0) em `POST /api/mcp` sem autenticação (mesmos dados públicos de `GET /api/player/...`), pensado para automações e briefings diários.
+
+- **Métodos JSON-RPC suportados:** `initialize`, `notifications/*` (`202`), `ping`, `tools/list`, `tools/call`.
+- **Métodos HTTP:** apenas `POST` (`GET` e `DELETE` retornam `405`). Corpo limitado a 16 KB, `Cache-Control: no-store` e rate limit por IP (`429` com `Retry-After`), mantendo também o limite de cold miss.
+- **Ferramenta disponível (`valorant_weekly_report`):** recebe `{ region, name, tag }` (validados pelos mesmos schemas de Riot ID), aguarda a sincronização respeitando TTL/lock/cooldown/circuit breaker (retornando dados salvos com `stale: true` se o sync falhar) e devolve em `America/Sao_Paulo`: rank/RR atual, `dailyRr` dos últimos 7 dias completos (mais hoje marcado como parcial, com `rrNet: null` quando não há evento de RR), até 40 partidas competitivas e comparação dos últimos 7 dias completos contra os 7 anteriores (sem remakes, exigindo ao menos 3 partidas por janela).
+
+Exemplo de chamada `tools/call`:
+
+```bash
+curl -X POST http://localhost:3000/api/mcp \
+  -H "Content-Type: application/json" \
+  -d '{
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "tools/call",
+    "params": {
+      "name": "valorant_weekly_report",
+      "arguments": { "region": "br", "name": "AstraPlayer", "tag": "BR1" }
+    }
+  }'
+```
+
 ## Deploy na Vercel
 
 1. Conecte o repositório na Vercel.
