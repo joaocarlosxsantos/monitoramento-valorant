@@ -20,7 +20,7 @@ import type {
 import { normalizeRiotPart } from '@/domain/validators';
 import { getServerEnv } from '@/lib/env';
 import { AppError } from '@/lib/errors';
-import { logEvent } from '@/lib/logger';
+import { extractSafeDbErrorMeta, logEvent } from '@/lib/logger';
 import { ProviderError, type ValorantDataProvider } from '@/providers/types';
 import {
   getCircuitStatus,
@@ -207,7 +207,12 @@ export async function syncPlayerAccount(input: {
 
     await Promise.all([
       upsertMmrEvents(account.puuid, mmrEvents, input.provider.name).catch(() => {}),
-      upsertMatchesAndStats(matches).catch(() => {}),
+      upsertMatchesAndStats(matches).catch((err) => {
+        logEvent('warn', 'db_upsert_matches_failed', {
+          count: matches.length,
+          ...extractSafeDbErrorMeta(err),
+        });
+      }),
     ]);
 
     // Backfill older days from Stored MMR History v2 exactly once per sync (best-effort),

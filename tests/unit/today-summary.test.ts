@@ -38,6 +38,7 @@ function makeMatch(overrides: Partial<MatchPlayerRecord> = {}): MatchPlayerRecor
     damageReceived: 2000,
     roundsWon: 13,
     roundsLost: 7,
+    partyMembers: null,
     ...overrides,
   };
 }

@@ -1,17 +1,104 @@
 import 'server-only';
-import { and, desc, eq } from 'drizzle-orm';
-import type { MatchPlayerRecord, Platform, QueueFilter, Region } from '@/domain/types';
+import { and, desc, eq, isNotNull, sql } from 'drizzle-orm';
+import type { MatchPlayerRecord, PartyMember, Platform, QueueFilter, Region } from '@/domain/types';
 import { getDb } from '../index';
-import { matches, matchPlayerStats } from '../schema';
+import { matches, matchPlayerStats, type MatchPlayerStatsRow } from '../schema';
+
+export function dedupeMatchPlayerRecords(records: MatchPlayerRecord[]): MatchPlayerRecord[] {
+  const byKey = new Map<string, MatchPlayerRecord>();
+  for (const r of records) {
+    const key = `${r.matchId}:${r.puuid}`;
+    const existing = byKey.get(key);
+    if (!existing) {
+      byKey.set(key, r);
+    } else if (existing.partyMembers === null && r.partyMembers !== null) {
+      byKey.set(key, r);
+    }
+  }
+  return Array.from(byKey.values());
+}
+
+function normalizePartyMembersRow(raw: unknown): PartyMember[] | null {
+  if (!Array.isArray(raw)) return null;
+  return raw
+    .filter(
+      (item): item is { puuid: string; name?: unknown; tag?: unknown } =>
+        typeof item === 'object' &&
+        item !== null &&
+        typeof (item as { puuid?: unknown }).puuid === 'string' &&
+        (item as { puuid: string }).puuid.length > 0,
+    )
+    .map((item) => ({
+      puuid: item.puuid,
+      name: typeof item.name === 'string' ? item.name : '',
+      tag: typeof item.tag === 'string' ? item.tag : '',
+    }));
+}
+
+function mapStatsRowToRecord(
+  row: MatchPlayerStatsRow,
+  region: Region,
+  platform: Platform,
+): MatchPlayerRecord {
+  return {
+    matchId: row.matchId,
+    puuid: row.puuid,
+    region,
+    platform,
+    queueId: row.queueId,
+    queueName: null,
+    seasonId: null,
+    mapId: null,
+    mapName: row.mapName,
+    startedAt: row.playedAt.toISOString(),
+    durationMs: 0,
+    roundsPlayed: row.roundsPlayed,
+    teamRedRounds: row.team === 'Red' ? row.roundsWon : row.roundsLost,
+    teamBlueRounds: row.team === 'Blue' ? row.roundsWon : row.roundsLost,
+    winningTeam: row.isDraw
+      ? 'Draw'
+      : row.won
+        ? (row.team as 'Red' | 'Blue')
+        : row.team === 'Red'
+          ? 'Blue'
+          : 'Red',
+    team: row.team as 'Red' | 'Blue',
+    won: row.won,
+    isDraw: row.isDraw,
+    isRemake: row.isRemake,
+    agentId: row.agentId,
+    agentName: row.agentName,
+    agentIconUrl: row.agentIconUrl,
+    tierIdAtMatch: row.tierIdAtMatch,
+    kills: row.kills,
+    deaths: row.deaths,
+    assists: row.assists,
+    score: row.score,
+    headshots: row.headshots,
+    bodyshots: row.bodyshots,
+    legshots: row.legshots,
+    damageDealt: row.damageDealt,
+    damageReceived: row.damageReceived,
+    roundsWon: row.roundsWon,
+    roundsLost: row.roundsLost,
+    partyMembers: normalizePartyMembersRow(row.partyMembers),
+  };
+}
 
 export async function upsertMatchesAndStats(records: MatchPlayerRecord[]): Promise<void> {
   const db = getDb();
   if (!db || records.length === 0) return;
 
+  const deduped = dedupeMatchPlayerRecords(records);
+
+  const uniqueMatches = Array.from(
+    new Map(deduped.map((r) => [r.matchId, r])).values(),
+  );
+
   await db
     .insert(matches)
     .values(
-      records.map((r) => ({
+      uniqueMatches.map((r) => ({
         matchId: r.matchId,
         region: r.region,
         platform: r.platform,
@@ -34,7 +121,7 @@ export async function upsertMatchesAndStats(records: MatchPlayerRecord[]): Promi
   await db
     .insert(matchPlayerStats)
     .values(
-      records.map((r) => ({
+      deduped.map((r) => ({
         matchId: r.matchId,
         puuid: r.puuid,
         team: r.team,
@@ -60,9 +147,15 @@ export async function upsertMatchesAndStats(records: MatchPlayerRecord[]): Promi
         playedAt: new Date(r.startedAt),
         queueId: r.queueId,
         mapName: r.mapName,
+        partyMembers: r.partyMembers,
       })),
     )
-    .onConflictDoNothing({ target: [matchPlayerStats.matchId, matchPlayerStats.puuid] });
+    .onConflictDoUpdate({
+      target: [matchPlayerStats.matchId, matchPlayerStats.puuid],
+      set: {
+        partyMembers: sql`COALESCE(${matchPlayerStats.partyMembers}, excluded.party_members)`,
+      },
+    });
 }
 
 export async function getRecentMatchPlayerStats(input: {
@@ -87,40 +180,30 @@ export async function getRecentMatchPlayerStats(input: {
     .orderBy(desc(matchPlayerStats.playedAt))
     .limit(input.limit);
 
-  return rows.map((row) => ({
-    matchId: row.matchId,
-    puuid: row.puuid,
-    region: input.region,
-    platform: input.platform,
-    queueId: row.queueId,
-    queueName: null,
-    seasonId: null,
-    mapId: null,
-    mapName: row.mapName,
-    startedAt: row.playedAt.toISOString(),
-    durationMs: 0,
-    roundsPlayed: row.roundsPlayed,
-    teamRedRounds: row.team === 'Red' ? row.roundsWon : row.roundsLost,
-    teamBlueRounds: row.team === 'Blue' ? row.roundsWon : row.roundsLost,
-    winningTeam: row.isDraw ? 'Draw' : row.won ? (row.team as 'Red' | 'Blue') : row.team === 'Red' ? 'Blue' : 'Red',
-    team: row.team as 'Red' | 'Blue',
-    won: row.won,
-    isDraw: row.isDraw,
-    isRemake: row.isRemake,
-    agentId: row.agentId,
-    agentName: row.agentName,
-    agentIconUrl: row.agentIconUrl,
-    tierIdAtMatch: row.tierIdAtMatch,
-    kills: row.kills,
-    deaths: row.deaths,
-    assists: row.assists,
-    score: row.score,
-    headshots: row.headshots,
-    bodyshots: row.bodyshots,
-    legshots: row.legshots,
-    damageDealt: row.damageDealt,
-    damageReceived: row.damageReceived,
-    roundsWon: row.roundsWon,
-    roundsLost: row.roundsLost,
-  }));
+  return rows.map((row) => mapStatsRowToRecord(row, input.region, input.platform));
+}
+
+export async function getCompetitiveMatchesWithPartyData(input: {
+  puuid: string;
+  region: Region;
+  platform: Platform;
+  limit?: number;
+}): Promise<MatchPlayerRecord[]> {
+  const db = getDb();
+  if (!db) return [];
+
+  const rows = await db
+    .select()
+    .from(matchPlayerStats)
+    .where(
+      and(
+        eq(matchPlayerStats.puuid, input.puuid),
+        eq(matchPlayerStats.queueId, 'competitive'),
+        isNotNull(matchPlayerStats.partyMembers),
+      ),
+    )
+    .orderBy(desc(matchPlayerStats.playedAt))
+    .limit(input.limit ?? 200);
+
+  return rows.map((row) => mapStatsRowToRecord(row, input.region, input.platform));
 }

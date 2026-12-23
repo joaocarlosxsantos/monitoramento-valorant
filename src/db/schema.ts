@@ -4,6 +4,7 @@ import {
   date,
   index,
   integer,
+  jsonb,
   pgTable,
   primaryKey,
   smallint,
@@ -12,6 +13,7 @@ import {
   uniqueIndex,
   varchar,
 } from 'drizzle-orm/pg-core';
+import type { PartyMember } from '@/domain/types';
 
 export const accounts = pgTable(
   'accounts',
@@ -138,6 +140,7 @@ export const matchPlayerStats = pgTable(
     playedAt: timestamp('played_at', { withTimezone: true }).notNull(),
     queueId: varchar('queue_id', { length: 32 }).notNull(),
     mapName: varchar('map_name', { length: 32 }).notNull(),
+    partyMembers: jsonb('party_members').$type<PartyMember[] | null>(),
   },
   (table) => [
     primaryKey({ columns: [table.matchId, table.puuid] }),

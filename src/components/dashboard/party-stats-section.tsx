@@ -1,0 +1,173 @@
+'use client';
+
+import { Users } from 'lucide-react';
+import { KiboBadge, KiboCard } from '@/components/ui/kibo-primitives';
+import type { PartyGroupStat, PartyStatsSummary } from '@/domain/types';
+import { cn, formatPercent } from '@/lib/format';
+
+function formatRiotId(name: string, tag: string): string {
+  return tag ? `${name}#${tag}` : name;
+}
+
+function PartyCategoryColumn({
+  title,
+  emptyLabel,
+  groups,
+}: {
+  title: string;
+  emptyLabel: string;
+  groups: PartyGroupStat[];
+}) {
+  return (
+    <div className="min-w-0 space-y-3 rounded-lg border border-white/[0.07] bg-[#161C28]/80 p-3.5">
+      <div className="flex items-center justify-between gap-2 border-b border-white/[0.06] pb-2.5">
+        <h3 className="text-xs font-bold uppercase tracking-wider text-slate-200">{title}</h3>
+        <span className="rounded bg-white/[0.06] px-1.5 py-0.5 font-mono text-[11px] text-slate-400 tabular-nums">
+          {groups.length}
+        </span>
+      </div>
+
+      {groups.length === 0 ? (
+        <p className="py-6 text-center text-xs text-slate-500">{emptyLabel}</p>
+      ) : (
+        <div className="space-y-2.5">
+          {groups.map((group, idx) => {
+            const winPct = group.winRate ?? 0;
+            const goodWinrate = group.winRate !== null && group.winRate >= 50;
+            const groupKey = `${group.category}-${idx}-${group.members.map((m) => `${m.name}#${m.tag}`).join('|')}`;
+
+            return (
+              <div
+                key={groupKey}
+                className="space-y-2 rounded-lg border border-white/[0.06] bg-[#0F141D]/70 p-3 transition-colors hover:border-white/[0.12]"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {group.members.map((member, mIdx) => (
+                        <span
+                          key={`${mIdx}-${member.name}#${member.tag}`}
+                          className="max-w-full break-words rounded bg-white/[0.05] px-1.5 py-0.5 text-xs font-semibold text-white"
+                        >
+                          {formatRiotId(member.name, member.tag)}
+                        </span>
+                      ))}
+                    </div>
+                    {group.isSmallSample && (
+                      <div>
+                        <KiboBadge variant="amber" className="px-1.5 py-0 text-[10px]">
+                          Amostra pequena
+                        </KiboBadge>
+                      </div>
+                    )}
+                  </div>
+
+                  <span
+                    className={cn(
+                      'shrink-0 rounded-md px-2 py-0.5 font-mono text-xs font-bold tabular-nums',
+                      group.winRate === null
+                        ? 'bg-white/[0.06] text-slate-300'
+                        : goodWinrate
+                          ? 'bg-emerald-500/15 text-emerald-400'
+                          : 'bg-[#FF4655]/15 text-[#FF4655]',
+                    )}
+                  >
+                    {formatPercent(group.winRate)}
+                  </span>
+                </div>
+
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/[0.07]">
+                  <div
+                    style={{ width: `${Math.min(100, Math.max(0, winPct))}%` }}
+                    className={cn(
+                      'h-full rounded-full',
+                      group.winRate === null
+                        ? 'bg-slate-500'
+                        : goodWinrate
+                          ? 'bg-emerald-500'
+                          : 'bg-[#FF4655]',
+                    )}
+                  />
+                </div>
+
+                <div className="flex items-center justify-between gap-2 font-mono text-[11px] text-slate-400 tabular-nums">
+                  <span>
+                    {group.matchesCount} {group.matchesCount === 1 ? 'partida' : 'partidas'}
+                  </span>
+                  <span>
+                    {group.wins}V - {group.losses}D
+                    {group.draws > 0 ? ` - ${group.draws}E` : ''}
+                  </span>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function PartyStatsSection({ partyStats }: { partyStats: PartyStatsSummary }) {
+  const hasAnyGroup =
+    partyStats.duos.length > 0 ||
+    partyStats.trios.length > 0 ||
+    partyStats.squads.length > 0;
+
+  return (
+    <KiboCard className="overflow-hidden">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.07] px-4 py-3.5 sm:px-5">
+        <div className="flex items-center gap-2">
+          <Users className="h-4 w-4 text-[#FF7B86]" aria-hidden="true" />
+          <h2 className="text-xs font-bold uppercase tracking-widest text-slate-300">
+            Melhores Duos, Trios e Squads
+          </h2>
+        </div>
+        <span className="font-mono text-xs text-slate-400 tabular-nums">
+          {partyStats.analyzedMatchesCount}{' '}
+          {partyStats.analyzedMatchesCount === 1
+            ? 'partida competitiva analisada'
+            : 'partidas competitivas analisadas'}
+        </span>
+      </div>
+
+      {partyStats.analyzedMatchesCount === 0 ? (
+        <div className="space-y-1 p-8 text-center">
+          <p className="text-sm font-semibold text-slate-200">Ainda sem dados de grupo</p>
+          <p className="text-xs text-slate-400">
+            As partidas salvas ainda não possuem dados de grupo. Sincronize novas partidas competitivas para preencher esta seção.
+          </p>
+        </div>
+      ) : !hasAnyGroup ? (
+        <div className="space-y-1 p-8 text-center">
+          <p className="text-sm font-semibold text-slate-200">Só partidas solo</p>
+          <p className="text-xs text-slate-400">
+            Todas as {partyStats.analyzedMatchesCount}{' '}
+            {partyStats.analyzedMatchesCount === 1
+              ? 'partida analisada foi jogada'
+              : 'partidas analisadas foram jogadas'}{' '}
+            solo.
+          </p>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 gap-4 p-4 sm:p-5 lg:grid-cols-3">
+          <PartyCategoryColumn
+            title="Duos"
+            emptyLabel="Nenhuma partida em duo."
+            groups={partyStats.duos}
+          />
+          <PartyCategoryColumn
+            title="Trios"
+            emptyLabel="Nenhuma partida em trio."
+            groups={partyStats.trios}
+          />
+          <PartyCategoryColumn
+            title="Squads (4+)"
+            emptyLabel="Nenhuma partida em squad."
+            groups={partyStats.squads}
+          />
+        </div>
+      )}
+    </KiboCard>
+  );
+}
