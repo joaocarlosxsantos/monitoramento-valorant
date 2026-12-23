@@ -12,6 +12,7 @@ import { AgentsPerformanceTable } from './agents-performance-table';
 import { MapsPerformanceGrid } from './maps-performance-grid';
 import { MatchHistoryTable } from './match-history-table';
 import { OverviewKpiGrid } from './overview-kpi-grid';
+import { PartyStatsSection } from './party-stats-section';
 import { RankProgressCard } from './rank-progress-card';
 import { RrDailyTimelineCard } from './rr-daily-timeline';
 import { RrEvolutionChart } from './rr-evolution-chart';
@@ -286,6 +287,11 @@ export function PlayerDashboardClient({
       {/* EvilCharts RR Evolution */}
       <StaggerItem>
         <RrEvolutionChart history={data.rrHistory} />
+      </StaggerItem>
+
+      {/* Best Duos, Trios & Squads */}
+      <StaggerItem>
+        <PartyStatsSection partyStats={data.partyStats} />
       </StaggerItem>
 
       {/* Tracker.gg Tabs: Matches / Agents / Maps */}

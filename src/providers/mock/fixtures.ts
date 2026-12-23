@@ -3,9 +3,46 @@ import type {
   MatchPlayerRecord,
   MmrEvent,
   MmrSnapshot,
+  PartyMember,
   Platform,
   Region,
 } from '@/domain/types';
+
+const DEMO_DUO_A: PartyMember[] = [{ puuid: 'demo-mate-kaio', name: 'Kaio', tag: 'BR1' }];
+const DEMO_DUO_B: PartyMember[] = [{ puuid: 'demo-mate-luna', name: 'Luna', tag: 'VAL' }];
+const DEMO_TRIO: PartyMember[] = [
+  { puuid: 'demo-mate-kaio', name: 'Kaio', tag: 'BR1' },
+  { puuid: 'demo-mate-rafa', name: 'Rafa', tag: '011' },
+];
+const DEMO_SQUAD: PartyMember[] = [
+  { puuid: 'demo-mate-kaio', name: 'Kaio', tag: 'BR1' },
+  { puuid: 'demo-mate-luna', name: 'Luna', tag: 'VAL' },
+  { puuid: 'demo-mate-rafa', name: 'Rafa', tag: '011' },
+  { puuid: 'demo-mate-nina', name: 'Nina', tag: 'GG' },
+];
+
+const DEMO_PARTY_BY_SEED: Record<string, PartyMember[]> = {
+  'demo-m-01': DEMO_DUO_A,
+  'demo-m-02': DEMO_DUO_A,
+  'demo-m-03': DEMO_DUO_A,
+  'demo-m-04': DEMO_DUO_A,
+  'demo-m-05': DEMO_DUO_B,
+  'demo-m-06': DEMO_DUO_B,
+  'demo-m-07': DEMO_TRIO,
+  'demo-m-08': DEMO_TRIO,
+  'demo-m-09': DEMO_TRIO,
+  'demo-m-10': DEMO_SQUAD,
+  'demo-m-11': DEMO_SQUAD,
+  'demo-m-12': DEMO_SQUAD,
+  'demo-m-13': [],
+  'demo-m-14': DEMO_DUO_A,
+  'demo-m-15': [],
+  'demo-m-16': DEMO_TRIO,
+  'demo-m-17': DEMO_SQUAD,
+  'demo-m-18': [],
+  'demo-m-19': DEMO_DUO_A,
+  'demo-m-20': [],
+};
 
 interface FixtureMatchSeed {
   id: string;
@@ -519,6 +556,7 @@ export function buildDemoDataset(
       damageReceived: seed.damageReceived,
       roundsWon: seed.roundsWon,
       roundsLost: seed.roundsLost,
+      partyMembers: DEMO_PARTY_BY_SEED[seed.id] ?? [],
     });
 
     // Step backward in time for previous match ELO

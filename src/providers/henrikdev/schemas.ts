@@ -142,6 +142,9 @@ export const HenrikStoredMmrHistoryV2ResponseSchema = z.object({
 
 const HenrikMatchPlayerV4Schema = z.object({
   puuid: z.string().min(1),
+  name: z.string().nullish(),
+  tag: z.string().nullish(),
+  party_id: z.string().nullish(),
   team_id: z.string().min(1),
   agent: z
     .object({

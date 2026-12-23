@@ -207,7 +207,17 @@ export async function syncPlayerAccount(input: {
 
     await Promise.all([
       upsertMmrEvents(account.puuid, mmrEvents, input.provider.name).catch(() => {}),
-      upsertMatchesAndStats(matches).catch(() => {}),
+      upsertMatchesAndStats(matches).catch((err) => {
+        const pgCode =
+          typeof err === 'object' && err !== null && 'code' in err && typeof err.code === 'string'
+            ? err.code
+            : null;
+        logEvent('warn', 'db_upsert_matches_failed', {
+          count: matches.length,
+          errorName: err instanceof Error ? err.name : 'UnknownError',
+          pgCode,
+        });
+      }),
     ]);
 
     // Backfill older days from Stored MMR History v2 exactly once per sync (best-effort),

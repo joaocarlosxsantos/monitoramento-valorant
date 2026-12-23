@@ -4,6 +4,7 @@ import type {
   MatchPlayerRecord,
   MmrEvent,
   MmrSnapshot,
+  PartyMember,
   Platform,
   Region,
 } from '@/domain/types';
@@ -166,6 +167,26 @@ export function mapHenrikMatches(
       ? isAllowedAssetUrl(`https://media.valorant-api.com/agents/${agentId}/displayicon.png`)
       : null;
 
+    const targetPartyId = player.party_id?.trim() ?? '';
+    let partyMembers: PartyMember[] | null = null;
+    if (targetPartyId.length > 0) {
+      const targetPartyIdLower = targetPartyId.toLowerCase();
+      const targetPuuidLower = player.puuid.toLowerCase();
+      const targetTeamLower = player.team_id.toLowerCase();
+      partyMembers = match.players
+        .filter((p) => {
+          if (p.puuid.toLowerCase() === targetPuuidLower) return false;
+          if (p.team_id.toLowerCase() !== targetTeamLower) return false;
+          const memberPartyId = p.party_id?.trim() ?? '';
+          return memberPartyId.length > 0 && memberPartyId.toLowerCase() === targetPartyIdLower;
+        })
+        .map((p) => ({
+          puuid: p.puuid,
+          name: p.name?.trim() ?? '',
+          tag: p.tag?.trim() ?? '',
+        }));
+    }
+
     results.push({
       matchId: match.metadata.match_id,
       puuid: player.puuid,
@@ -201,6 +222,7 @@ export function mapHenrikMatches(
       damageReceived: player.stats.damage?.received ?? 0,
       roundsWon,
       roundsLost,
+      partyMembers,
     });
   }
 

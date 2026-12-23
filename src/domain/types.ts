@@ -43,6 +43,39 @@ export interface MmrEvent {
   refundedRr: number;
 }
 
+export interface PartyMember {
+  puuid: string;
+  name: string;
+  tag: string;
+}
+
+export type PartyCategory = 'duo' | 'trio' | 'squad';
+
+export interface PartyMemberPublic {
+  name: string;
+  tag: string;
+}
+
+export interface PartyGroupStat {
+  category: PartyCategory;
+  partySize: number;
+  members: PartyMemberPublic[];
+  matchesCount: number;
+  wins: number;
+  losses: number;
+  draws: number;
+  winRate: number | null;
+  isSmallSample: boolean;
+}
+
+export interface PartyStatsSummary {
+  analyzedMatchesCount: number;
+  soloMatchesCount: number;
+  duos: PartyGroupStat[];
+  trios: PartyGroupStat[];
+  squads: PartyGroupStat[];
+}
+
 export interface MatchPlayerRecord {
   matchId: string;
   puuid: string;
@@ -78,6 +111,7 @@ export interface MatchPlayerRecord {
   damageReceived: number;
   roundsWon: number;
   roundsLost: number;
+  partyMembers: PartyMember[] | null;
 }
 
 export interface RankSummary {
@@ -229,5 +263,6 @@ export interface PlayerDashboardResponse {
   rrHistory: RrHistoryPoint[];
   agents: AgentPerformance[];
   maps: MapPerformance[];
+  partyStats: PartyStatsSummary;
   recentMatches: MatchHistoryItem[];
 }

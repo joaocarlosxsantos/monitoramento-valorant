@@ -14,7 +14,7 @@ export default function PrivacidadePage() {
           ← Voltar para o início
         </Link>
         <h1 className="text-3xl font-bold text-white">Política de Privacidade</h1>
-        <p className="text-sm text-slate-400">Última atualização: 22 de dezembro de 2026</p>
+        <p className="text-sm text-slate-400">Última atualização: 23 de dezembro de 2026</p>
       </div>
 
       <KiboCard className="space-y-4 p-6 text-sm leading-relaxed text-slate-300">
@@ -28,7 +28,7 @@ export default function PrivacidadePage() {
         <section className="space-y-1.5">
           <h2 className="text-base font-semibold text-white">2. Armazenamento local e cache</h2>
           <p>
-            Suas contas recentes são salvas somente no <code className="font-mono text-slate-200">localStorage</code> do seu navegador e podem ser removidas a qualquer momento. No servidor, dados de partidas podem ser mantidos em cache temporário para reduzir latência e proteger limites da API.
+            Suas contas recentes são salvas somente no <code className="font-mono text-slate-200">localStorage</code> do seu navegador e podem ser removidas a qualquer momento. No servidor, dados de partidas — incluindo os Riot IDs (Nome#TAG) de companheiros de grupo nas partidas competitivas — podem ser armazenados no banco de dados e exibidos na seção de desempenho em grupo (duos, trios e squads) para reduzir latência e proteger limites da API.
           </p>
         </section>
 
