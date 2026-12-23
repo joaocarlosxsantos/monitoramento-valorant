@@ -1,6 +1,6 @@
 'use client';
 
-import { ChevronDown, Loader2 } from 'lucide-react';
+import { ChevronDown, History, Loader2 } from 'lucide-react';
 import { useState } from 'react';
 import { KiboBadge, KiboCard } from '@/components/ui/kibo-primitives';
 import type { MatchHistoryItem } from '@/domain/types';
@@ -19,6 +19,12 @@ export function MatchHistoryTable({
   isLoadingMore = false,
   loadMoreError = null,
   onLoadMore,
+  isBackfilling = false,
+  backfillCooldownSec = 0,
+  backfillReachedEnd = false,
+  backfillMessage = null,
+  backfillError = null,
+  onBackfillOlder,
 }: {
   matches: MatchHistoryItem[];
   hasMore?: boolean;
@@ -26,6 +32,12 @@ export function MatchHistoryTable({
   isLoadingMore?: boolean;
   loadMoreError?: string | null;
   onLoadMore?: () => void;
+  isBackfilling?: boolean;
+  backfillCooldownSec?: number;
+  backfillReachedEnd?: boolean;
+  backfillMessage?: string | null;
+  backfillError?: string | null;
+  onBackfillOlder?: () => void;
 }) {
   const [onlyToday, setOnlyToday] = useState(false);
 
@@ -154,7 +166,12 @@ export function MatchHistoryTable({
                           {formatSignedRr(m.rrDelta)} RR
                         </span>
                       ) : (
-                        <span className="text-xs text-slate-500">—</span>
+                        <span
+                          className="text-xs text-slate-500"
+                          title="Sem evento de RR registrado na API para esta partida"
+                        >
+                          Indisponível
+                        </span>
                       )}
                     </td>
 
@@ -197,7 +214,7 @@ export function MatchHistoryTable({
             </tbody>
           </table>
         </div>
-        {hasMore && onLoadMore ? (
+        {!onlyToday && hasMore && onLoadMore ? (
           <div className="flex flex-col items-center gap-2 border-t border-white/[0.07] px-4 py-4 sm:px-5">
             {loadMoreError && (
               <p className="text-xs text-[#FF7B86]" role="alert">
@@ -228,9 +245,61 @@ export function MatchHistoryTable({
               )}
             </button>
           </div>
-        ) : !hasMore && matches.length >= maxLimit ? (
-          <div className="border-t border-white/[0.07] px-4 py-3 text-center text-xs text-slate-400 sm:px-5">
-            Limite máximo de {maxLimit} partidas exibido.
+        ) : !onlyToday && !hasMore && matches.length < maxLimit && (onBackfillOlder || backfillReachedEnd || backfillMessage || backfillError) ? (
+          <div className="flex flex-col items-center gap-2 border-t border-white/[0.07] px-4 py-4 text-center sm:px-5">
+            {backfillError && (
+              <p className="text-xs text-[#FF7B86]" role="alert">
+                {backfillError}
+              </p>
+            )}
+            {backfillMessage && (
+              <p className="text-xs text-slate-300" role="status">
+                {backfillMessage}
+              </p>
+            )}
+            {backfillReachedEnd ? (
+              <p className="text-xs text-slate-400">
+                Não há mais partidas competitivas anteriores disponíveis.
+              </p>
+            ) : onBackfillOlder ? (
+              <button
+                type="button"
+                disabled={isBackfilling || backfillCooldownSec > 0}
+                onClick={onBackfillOlder}
+                className={cn(
+                  'inline-flex min-h-11 items-center gap-2 rounded-lg border px-4 py-2 text-xs font-semibold transition-colors',
+                  isBackfilling || backfillCooldownSec > 0
+                    ? 'cursor-not-allowed border-white/10 bg-white/[0.03] text-slate-400'
+                    : 'cursor-pointer border-white/15 bg-white/[0.04] text-slate-200 hover:bg-white/[0.09]',
+                )}
+              >
+                {isBackfilling ? (
+                  <>
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    Buscando partidas antigas...
+                  </>
+                ) : backfillCooldownSec > 0 ? (
+                  <>
+                    <History className="h-3.5 w-3.5" />
+                    Aguarde {backfillCooldownSec}s para buscar mais
+                  </>
+                ) : (
+                  <>
+                    <History className="h-3.5 w-3.5" />
+                    Buscar partidas mais antigas
+                  </>
+                )}
+              </button>
+            ) : null}
+          </div>
+        ) : !onlyToday && !hasMore && matches.length >= maxLimit ? (
+          <div className="flex flex-col items-center gap-1 border-t border-white/[0.07] px-4 py-3 text-center text-xs text-slate-400 sm:px-5">
+            {backfillMessage && (
+              <p className="text-xs text-slate-300" role="status">
+                {backfillMessage}
+              </p>
+            )}
+            <span>Limite máximo de {maxLimit} partidas exibido.</span>
           </div>
         ) : null}
         </>
