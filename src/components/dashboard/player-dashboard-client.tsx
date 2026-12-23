@@ -24,6 +24,7 @@ import {
 } from './session-entry';
 import { StaleDataBanner } from './stale-data-banner';
 import { SyncStatusBar } from './sync-status-bar';
+import { TimePerformanceSection } from './time-performance-section';
 import { TodaySummaryHero } from './today-summary-hero';
 
 type TabId = 'matches' | 'agents' | 'maps';
@@ -370,6 +371,11 @@ export function PlayerDashboardClient({
       {/* Best Duos, Trios & Squads */}
       <StaggerItem>
         <PartyStatsSection partyStats={data.partyStats} />
+      </StaggerItem>
+
+      {/* Performance by Time of Day & Weekday */}
+      <StaggerItem>
+        <TimePerformanceSection timePerformance={data.timePerformance} />
       </StaggerItem>
 
       {/* Tracker.gg Tabs: Matches / Agents / Maps */}

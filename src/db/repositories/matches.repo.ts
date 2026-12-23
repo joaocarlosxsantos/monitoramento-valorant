@@ -238,3 +238,27 @@ export async function getCompetitiveMatchesWithPartyData(input: {
 
   return rows.map((row) => mapStatsRowToRecord(row, input.region, input.platform));
 }
+
+export async function getCompetitiveMatchesForAnalytics(input: {
+  puuid: string;
+  region: Region;
+  platform: Platform;
+  limit?: number;
+}): Promise<MatchPlayerRecord[]> {
+  const db = getDb();
+  if (!db) return [];
+
+  const rows = await db
+    .select()
+    .from(matchPlayerStats)
+    .where(
+      and(
+        eq(matchPlayerStats.puuid, input.puuid),
+        eq(matchPlayerStats.queueId, 'competitive'),
+      ),
+    )
+    .orderBy(desc(matchPlayerStats.playedAt))
+    .limit(input.limit ?? 200);
+
+  return rows.map((row) => mapStatsRowToRecord(row, input.region, input.platform));
+}
