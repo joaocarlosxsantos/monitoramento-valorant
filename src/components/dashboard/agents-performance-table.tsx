@@ -10,13 +10,22 @@ type SortKey = 'matchesCount' | 'winRate' | 'kd' | 'acs' | 'hsPct' | 'adr';
 
 export function AgentsPerformanceTable({
   agents,
-  windowSize,
 }: {
   agents: AgentPerformance[];
-  windowSize: number;
 }) {
   const [sortKey, setSortKey] = useState<SortKey>('matchesCount');
   const [sortDesc, setSortDesc] = useState(true);
+
+  const totalMatches = useMemo(
+    () => agents.reduce((sum, agent) => sum + agent.matchesCount, 0),
+    [agents],
+  );
+  const baseLabel =
+    totalMatches === 0
+      ? '0 partidas na tela'
+      : totalMatches === 1
+        ? 'última 1 da tela'
+        : `últimas ${totalMatches} da tela`;
 
   const sorted = useMemo(() => {
     return [...agents].sort((a, b) => {
@@ -42,7 +51,7 @@ export function AgentsPerformanceTable({
           Desempenho por Agente
         </span>
         <span className="font-mono text-xs text-slate-400 tabular-nums">
-          {windowSize === 1 ? 'última 1 da tela' : `últimas ${windowSize} da tela`}
+          {baseLabel}
         </span>
       </div>
 

@@ -161,6 +161,12 @@ interface UnresolvedWeeklyHistoryGap {
 }
 
 const weeklyHistoryGaps = new Map<string, UnresolvedWeeklyHistoryGap>();
+
+export function resetDashboardCachesForTests(): void {
+  memoryDashboardCache.clear();
+  mcpSyncFailureTimestamps.clear();
+  weeklyHistoryGaps.clear();
+}
 const WEEKLY_SYNC_BACKFILL_BUDGET_MS = 40_000;
 const WEEKLY_GAP_BACKFILL_MAX_PAGES = 2;
 const HENRIK_MATCHES_SUBPAGE_SIZE = 10;
@@ -354,7 +360,7 @@ function assembleDashboardDto(input: {
   const overviewStreak = computeStreak(windowedMatches);
   const rrHistory = buildRrTimeline(input.mmrEvents, matchesForToday, input.timezone, now);
   const agents = aggregateByAgent(windowedMatches);
-  const analyticsSource = input.analyticsMatches ?? input.matches;
+  const analyticsSource = input.analyticsMatches ?? input.matches.slice(0, input.limit);
   const validAnalyticsMatches = selectValidCompetitiveMatches(analyticsSource, mergedMmrEvents);
   const maps =
     validAnalyticsMatches.length > 0
@@ -788,7 +794,7 @@ export async function forceSyncPlayerDashboard(input: {
     const effectiveMatches = dbMatches.length > 0 ? dbMatches : syncedMatches;
     const partyMatches = dbPartyMatches.length > 0 ? dbPartyMatches : syncedMatches;
     const analyticsMatches =
-      dbAnalyticsMatches && dbAnalyticsMatches.length > 0 ? dbAnalyticsMatches : effectiveMatches;
+      dbAnalyticsMatches && dbAnalyticsMatches.length > 0 ? dbAnalyticsMatches : undefined;
     const analyzedMmrEvents = dbAccount
       ? await loadMissingMmrEventsForMatches(
           synced.account.puuid,

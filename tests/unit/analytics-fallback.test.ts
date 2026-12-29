@@ -142,8 +142,10 @@ describe('analyticsFallback flag on dashboard response', () => {
     }
   });
 
-  it('define analyticsFallback=true quando getCompetitiveMatchesForAnalytics falha e cai para partidas da janela', async () => {
-    const windowMatches = [makeMatch('m-1', 'Ascent'), makeMatch('m-2', 'Bind')];
+  it('define analyticsFallback=true quando getCompetitiveMatchesForAnalytics falha e cai para exatamente limit partidas da janela (sem a 21ª de hasMore)', async () => {
+    const windowMatches = Array.from({ length: 21 }, (_, idx) =>
+      makeMatch(`m-${idx}`, idx % 2 === 0 ? 'Ascent' : 'Bind'),
+    );
     getRecentMatchPlayerStatsMock.mockResolvedValue(windowMatches);
     getCompetitiveMatchesForAnalyticsMock.mockRejectedValue(new Error('db timeout'));
 
@@ -159,7 +161,9 @@ describe('analyticsFallback flag on dashboard response', () => {
 
     expect(dto.meta.analyticsFallback).toBe(true);
     expect(dto.maps.map((m) => m.mapName).sort()).toEqual(['Ascent', 'Bind']);
-    expect(dto.bestAgentByMap.analyzedMatchesCount).toBe(2);
+    expect(dto.bestAgentByMap.analyzedMatchesCount).toBe(20);
+    expect(dto.personalRecords.analyzedMatchesCount).toBe(20);
+    expect(dto.matchesPagination.hasMore).toBe(true);
   });
 
   it('define analyticsFallback=false quando getCompetitiveMatchesForAnalytics sucede', async () => {
