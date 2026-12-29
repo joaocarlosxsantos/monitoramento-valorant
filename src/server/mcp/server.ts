@@ -3,7 +3,6 @@ import { z } from 'zod';
 import {
   MatchIdSchema,
   PlayerPathParamsSchema,
-  QueueFilterSchema,
   RegionSchema,
   RiotNameSchema,
   RiotTagSchema,
@@ -154,9 +153,15 @@ const AnalyticsSectionSchema = z.enum(
   },
 );
 
+const McpQueueFilterSchema = z.enum(['competitive', 'all'], {
+  error: 'Fila inválida. Use: competitive ou all.',
+});
+
 const MatchResultFilterSchema = z.enum(['win', 'loss', 'draw', 'remake'], {
   error: 'Resultado inválido. Use: win, loss, draw ou remake.',
 });
+
+const weeklyReportArgsSchema = PlayerPathParamsSchema.strict();
 
 const weeklyReportSchemaForJson = z.object({
   region: RegionSchema.describe('Região da conta Valorant (br, na, eu, ap, kr ou latam).'),
@@ -197,7 +202,7 @@ const playerOverviewArgsSchema = z.object({
     .optional()
     .default(20),
   sync: SyncModeSchema.optional().default('auto'),
-});
+}).strict();
 
 const playerOverviewSchemaForJson = z.object({
   region: RegionSchema.describe('Região da conta Valorant (br, na, eu, ap, kr ou latam).'),
@@ -266,7 +271,7 @@ const playerAnalyticsArgsSchema = z.object({
     .optional()
     .default(DEFAULT_ANALYTICS_SECTIONS),
   sync: SyncModeSchema.optional().default('auto'),
-});
+}).strict();
 
 const playerAnalyticsSchemaForJson = z.object({
   region: RegionSchema.describe('Região da conta Valorant (br, na, eu, ap, kr ou latam).'),
@@ -302,7 +307,7 @@ const matchHistoryArgsSchema = z.object({
   name: RiotNameSchema,
   tag: RiotTagSchema,
   timezone: TimezoneSchema.optional().default('America/Sao_Paulo'),
-  queue: QueueFilterSchema.optional().default('competitive'),
+  queue: McpQueueFilterSchema.optional().default('competitive'),
   limit: z
     .number()
     .int('limit deve ser um número inteiro.')
@@ -332,7 +337,7 @@ const matchHistoryArgsSchema = z.object({
     .optional(),
   result: MatchResultFilterSchema.optional(),
   sync: SyncModeSchema.optional().default('auto'),
-});
+}).strict();
 
 const matchHistorySchemaForJson = z.object({
   region: RegionSchema.describe('Região da conta Valorant (br, na, eu, ap, kr ou latam).'),
@@ -341,9 +346,11 @@ const matchHistorySchemaForJson = z.object({
   timezone: TimezoneSchema.optional()
     .default('America/Sao_Paulo')
     .describe('Fuso horário IANA para datas locais e filtro onlyToday (padrão: America/Sao_Paulo).'),
-  queue: QueueFilterSchema.optional()
+  queue: McpQueueFilterSchema.optional()
     .default('competitive')
-    .describe('Fila desejada: competitive (padrão) ou all.'),
+    .describe(
+      'Fila desejada: competitive (padrão) ou all. A sincronização principal busca apenas partidas competitivas; all exibe outras filas apenas se já estiverem salvas.',
+    ),
   limit: z
     .number()
     .int()
@@ -401,6 +408,7 @@ const matchDetailArgsSchema = z
       .optional(),
     includeRounds: z.boolean().optional().default(true),
   })
+  .strict()
   .superRefine((val, ctx) => {
     const hasName = val.name !== undefined;
     const hasTag = val.tag !== undefined;
@@ -474,7 +482,7 @@ const TOOLS = [
       'rank e RR atual, RR diário dos últimos 7 dias completos (mais hoje parcial), até 40 partidas competitivas (com matchId) ' +
       'e comparação de métricas dos últimos 7 dias completos contra os 7 anteriores. Aguarda sincronização quando necessário.',
     quotaCategory: 'profile',
-    argsSchema: PlayerPathParamsSchema,
+    argsSchema: weeklyReportArgsSchema,
     inputSchemaSource: weeklyReportSchemaForJson,
     annotations: READ_ONLY_ANNOTATIONS,
     run: async (args, context) => {
@@ -540,7 +548,8 @@ const TOOLS = [
     name: 'valorant_match_history',
     description:
       'Lista o histórico de partidas salvas de uma conta pública de Valorant (até 100 partidas), com paginação (limit/offset), ' +
-      'filtros por fila, hoje, mapa, agente ou resultado, e matchId explícito para consultar detalhes completos via valorant_match_detail.',
+      'filtros por fila, hoje, mapa, agente ou resultado, e matchId explícito para consultar detalhes completos via valorant_match_detail. ' +
+      'Nota: a sincronização principal busca apenas partidas competitivas (queue: "all" exibe outras filas somente se já salvas).',
     quotaCategory: 'profile',
     argsSchema: matchHistoryArgsSchema,
     inputSchemaSource: matchHistorySchemaForJson,
@@ -620,6 +629,8 @@ function formatExpectedTypeMessage(expected: string | undefined): string {
       return 'Deve ser um texto válido.';
     case 'number':
       return 'Deve ser um número válido.';
+    case 'int':
+      return 'Deve ser um número inteiro.';
     case 'boolean':
       return 'Deve ser um valor booleano (true ou false).';
     case 'array':
@@ -648,6 +659,11 @@ function formatValidationIssue(
   rawArgs: Record<string, unknown>,
 ): string {
   const path = issue.path.map(String).join('.');
+  if (issue.code === 'unrecognized_keys') {
+    const keys = (issue as { keys?: string[] }).keys ?? [];
+    const label = keys.length === 1 ? 'Parâmetro desconhecido' : 'Parâmetros desconhecidos';
+    return `${label}: ${keys.join(', ')}.`;
+  }
   if (issue.code === 'invalid_type') {
     const key = typeof issue.path[0] === 'string' ? issue.path[0] : '';
     const value = issue.path.length > 0 ? getValueAtPath(rawArgs, issue.path) : undefined;

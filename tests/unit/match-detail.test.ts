@@ -257,6 +257,20 @@ describe('mapHenrikMatchDetail', () => {
           victim: { puuid: 'puuid-blue-1', team: 'Blue' },
           weapon: { name: 'Vandal' },
         },
+        {
+          round: 0,
+          time_in_round_in_ms: 12000,
+          killer: { puuid: 'puuid-red-2', team: 'Red' },
+          victim: { puuid: 'puuid-red-2', team: 'Red' }, // suicídio (ignorado em killsCount)
+          weapon: { name: 'Ability' },
+        },
+        {
+          round: 0,
+          time_in_round_in_ms: 13000,
+          killer: { puuid: 'puuid-red-1', team: 'Red' },
+          victim: { puuid: 'puuid-red-3', team: 'Red' }, // fogo amigo (ignorado em killsCount)
+          weapon: { name: 'Ability' },
+        },
       ],
       rounds: [
         {

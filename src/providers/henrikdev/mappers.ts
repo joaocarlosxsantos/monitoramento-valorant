@@ -590,6 +590,7 @@ export function mapHenrikMatchDetail(
         const killsByPuuid: Record<string, number> = {};
         const diedSet = new Set<string>();
         let firstBlood: MatchDetailRoundFirstBlood | null = null;
+        let enemyKillsCount = 0;
 
         for (const kill of roundKills) {
           const killerId = kill.killer?.puuid?.trim().toLowerCase() ?? '';
@@ -608,6 +609,7 @@ export function mapHenrikMatchDetail(
             !(killerTeam && victimTeam && killerTeam === victimTeam);
 
           if (isEnemyKill) {
+            enemyKillsCount += 1;
             killsByPuuid[killerId] = (killsByPuuid[killerId] ?? 0) + 1;
             if (!firstBlood) {
               firstBlood = {
@@ -670,7 +672,7 @@ export function mapHenrikMatchDetail(
           }
         }
 
-        base.killsCount = roundKills.length;
+        base.killsCount = enemyKillsCount;
         base.killsByPuuid = killsByPuuid;
         base.diedPuuids = Array.from(diedSet);
         if (firstBlood) base.firstBlood = firstBlood;

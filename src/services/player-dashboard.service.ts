@@ -1602,17 +1602,34 @@ async function loadDbDashboardSnapshot(input: {
   platform: Platform;
   queue: QueueFilter;
   limit: number;
+  mmrEventsLimit?: number;
   now: Date;
   source: string;
 }) {
-  const { dbAccount, platform, queue, limit, now, source } = input;
+  const { dbAccount, platform, queue, limit, mmrEventsLimit, now, source } = input;
   const timelineSince = new Date(now.getTime() - TIMELINE_CUTOFF_MS);
   const todaySince = new Date(now.getTime() - TODAY_MATCHES_CUTOFF_MS);
+  const eventsLimit = Math.max(30, limit, mmrEventsLimit ?? 0);
+  let dbReadFailed = false;
 
   const [dbEvents, dbTimelineEvents, dbMatches, dbTodayMatches, dbPartyMatches, dbAnalyticsMatches] =
     await Promise.all([
-      getRecentMmrEvents(dbAccount.puuid, Math.max(30, limit)).catch(() => []),
-      getMmrEventsSince(dbAccount.puuid, timelineSince).catch(() => []),
+      getRecentMmrEvents(dbAccount.puuid, eventsLimit).catch((err) => {
+        dbReadFailed = true;
+        logEvent('warn', 'db_read_recent_mmr_events_failed', {
+          source,
+          ...extractSafeDbErrorMeta(err),
+        });
+        return [];
+      }),
+      getMmrEventsSince(dbAccount.puuid, timelineSince).catch((err) => {
+        dbReadFailed = true;
+        logEvent('warn', 'db_read_timeline_mmr_events_failed', {
+          source,
+          ...extractSafeDbErrorMeta(err),
+        });
+        return [];
+      }),
       getRecentMatchPlayerStats({
         puuid: dbAccount.puuid,
         region: dbAccount.region as Region,
@@ -1620,6 +1637,7 @@ async function loadDbDashboardSnapshot(input: {
         queue,
         limit: limit + 1,
       }).catch((err) => {
+        dbReadFailed = true;
         logEvent('warn', 'db_read_recent_matches_failed', {
           source,
           ...extractSafeDbErrorMeta(err),
@@ -1633,6 +1651,7 @@ async function loadDbDashboardSnapshot(input: {
         queue: 'competitive',
         since: todaySince,
       }).catch((err) => {
+        dbReadFailed = true;
         logEvent('warn', 'db_read_today_matches_failed', {
           source,
           ...extractSafeDbErrorMeta(err),
@@ -1645,6 +1664,7 @@ async function loadDbDashboardSnapshot(input: {
         platform,
         limit: PARTY_STATS_MATCH_LIMIT,
       }).catch((err) => {
+        dbReadFailed = true;
         logEvent('warn', 'db_read_party_matches_failed', {
           source,
           ...extractSafeDbErrorMeta(err),
@@ -1657,6 +1677,7 @@ async function loadDbDashboardSnapshot(input: {
         platform,
         limit: TIME_PERFORMANCE_MATCH_LIMIT,
       }).catch((err) => {
+        dbReadFailed = true;
         logEvent('warn', 'db_read_analytics_matches_failed', {
           source,
           ...extractSafeDbErrorMeta(err),
@@ -1680,6 +1701,7 @@ async function loadDbDashboardSnapshot(input: {
     dbTodayMatches,
     dbPartyMatches,
     dbAnalyticsMatches,
+    dbReadFailed,
   };
 }
 
@@ -1690,11 +1712,11 @@ export async function getPlayerDashboardForMcp(input: {
   timezone: string;
   queue: QueueFilter;
   limit: number;
+  mmrEventsLimit?: number;
   syncMode: McpSyncMode;
   clientIp?: string;
   now?: Date;
 }): Promise<PlayerDashboardResponse> {
-  const provider = selectValorantProvider();
   const { SYNC_FRESH_TTL_SECONDS } = getServerEnv();
   const platform: Platform = 'pc';
   const now = input.now ?? new Date();
@@ -1719,13 +1741,27 @@ export async function getPlayerDashboardForMcp(input: {
         platform,
         queue: input.queue,
         limit: input.limit,
+        mmrEventsLimit: input.mmrEventsLimit,
         now,
         source: 'mcp_dashboard',
       });
       const lastSyncedMs = dbAccount.lastSyncedAt ? dbAccount.lastSyncedAt.getTime() : 0;
       const isPartialStored = dbAccount.lastSyncStatus === 'partial';
       const isFresh =
-        !isPartialStored && now.getTime() - lastSyncedMs < SYNC_FRESH_TTL_SECONDS * 1000;
+        !snap.dbReadFailed &&
+        !isPartialStored &&
+        now.getTime() - lastSyncedMs < SYNC_FRESH_TTL_SECONDS * 1000;
+
+      const resolvedSyncStatus: SyncStatus = snap.dbReadFailed
+        ? 'stale'
+        : overrides?.syncStatus ?? (isFresh ? 'fresh' : 'stale');
+      const resolvedStaleReason = snap.dbReadFailed
+        ? DB_READ_FAILED_STALE_REASON
+        : overrides?.staleReason !== undefined
+          ? overrides.staleReason
+          : isPartialStored
+            ? PARTIAL_SYNC_STALE_REASON
+            : null;
 
       return assembleDashboardDto({
         account: accountRowToProfile(dbAccount),
@@ -1742,15 +1778,10 @@ export async function getPlayerDashboardForMcp(input: {
         limit: input.limit,
         hasMoreMatches: snap.dbMatches.length > input.limit,
         dataSource: overrides?.dataSource ?? 'db',
-        syncStatus: overrides?.syncStatus ?? (isFresh ? 'fresh' : 'stale'),
+        syncStatus: resolvedSyncStatus,
         lastSyncedAt: dbAccount.lastSyncedAt,
         lastManualSyncAt: dbAccount.lastManualSyncAt,
-        staleReason:
-          overrides?.staleReason !== undefined
-            ? overrides.staleReason
-            : isPartialStored
-              ? PARTIAL_SYNC_STALE_REASON
-              : null,
+        staleReason: resolvedStaleReason,
         now,
       });
     }
@@ -1823,6 +1854,7 @@ export async function getPlayerDashboardForMcp(input: {
     }
 
     try {
+      const provider = selectValorantProvider();
       const synced = await syncPlayerAccount({
         provider,
         region: knownAccount.region,
@@ -1867,6 +1899,7 @@ export async function getPlayerDashboardForMcp(input: {
           platform,
           queue: input.queue,
           limit: input.limit,
+          mmrEventsLimit: input.mmrEventsLimit,
           now,
           source: 'mcp_dashboard_post_sync',
         });
@@ -1882,6 +1915,7 @@ export async function getPlayerDashboardForMcp(input: {
           snap.dbAnalyticsMatches && snap.dbAnalyticsMatches.length > 0
             ? snap.dbAnalyticsMatches
             : undefined;
+        const isStalePostSync = isPartialSync || snap.dbReadFailed;
 
         memoryDashboardCache.set(memKey, {
           account: synced.account,
@@ -1909,10 +1943,14 @@ export async function getPlayerDashboardForMcp(input: {
           limit: input.limit,
           hasMoreMatches: effectiveMatches.length > input.limit,
           dataSource: 'synced',
-          syncStatus: isPartialSync ? 'stale' : 'fresh',
+          syncStatus: isStalePostSync ? 'stale' : 'fresh',
           lastSyncedAt: syncedAt,
           lastManualSyncAt: dbAccount.lastManualSyncAt,
-          staleReason: isPartialSync ? PARTIAL_SYNC_STALE_REASON : null,
+          staleReason: snap.dbReadFailed
+            ? DB_READ_FAILED_STALE_REASON
+            : isPartialSync
+              ? PARTIAL_SYNC_STALE_REASON
+              : null,
           now,
         });
       }
@@ -1961,6 +1999,7 @@ export async function getPlayerDashboardForMcp(input: {
   await enforceColdMissLimit(input.clientIp);
 
   try {
+    const provider = selectValorantProvider();
     const synced = await syncPlayerAccount({
       provider,
       region: input.region,
@@ -2031,6 +2070,7 @@ export async function getMcpPlayerOverview(input: {
     timezone: input.timezone,
     queue: 'competitive',
     limit: input.windowSize,
+    mmrEventsLimit: input.rrHistoryLimit,
     syncMode: input.syncMode,
     clientIp: input.clientIp,
     now: input.now,

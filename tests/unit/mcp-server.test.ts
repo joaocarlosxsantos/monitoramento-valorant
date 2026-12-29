@@ -2573,4 +2573,218 @@ describe('MCP full API tools (overview, analytics, history, detail, quota & secu
     expect(observedProfileCategories.every((c) => c === 'profile')).toBe(true);
     expect(observedProfileCategories.length).toBeGreaterThanOrEqual(1);
   });
+
+  it('falha de leitura do banco marca syncStatus=stale e staleReason em overview, analytics e history', async () => {
+    setupStoredFullAccount();
+    overrideMock('@/db/repositories/matches.repo', () => ({
+      getRecentMatchPlayerStats: vi.fn().mockRejectedValue(new Error('db read timeout')),
+      getMatchPlayerStatsSince: vi.fn().mockRejectedValue(new Error('db read timeout')),
+      getCompetitiveMatchesWithPartyData: vi.fn().mockRejectedValue(new Error('db read timeout')),
+      getCompetitiveMatchesForAnalytics: vi.fn().mockRejectedValue(new Error('db read timeout')),
+      getOldestCompetitiveMatchPlayedAt: vi.fn().mockResolvedValue(null),
+      getLatestCompetitiveMatch: vi.fn().mockResolvedValue(null),
+      upsertMatchesAndStats: vi.fn(),
+      findMatchById: vi.fn().mockResolvedValue(null),
+    }));
+    overrideMock('@/db/repositories/mmr.repo', () => ({
+      getRecentMmrEvents: vi.fn().mockRejectedValue(new Error('db mmr timeout')),
+      getMmrEventsSince: vi.fn().mockRejectedValue(new Error('db mmr timeout')),
+      getMmrEventsByMatchIds: vi.fn().mockResolvedValue([]),
+      upsertMmrEvents: vi.fn(),
+    }));
+
+    const { handleMcpJsonRpcRequest } = await import('@/server/mcp/server');
+
+    for (const toolName of [
+      'valorant_player_overview',
+      'valorant_player_analytics',
+      'valorant_match_history',
+    ]) {
+      const res = await handleMcpJsonRpcRequest({
+        jsonrpc: '2.0',
+        id: toolName,
+        method: 'tools/call',
+        params: {
+          name: toolName,
+          arguments: { region: 'br', name: 'AstraPlayer', tag: 'BR1', sync: 'auto' },
+        },
+      });
+      expect(res.kind).toBe('response');
+      if (res.kind === 'response') {
+        const result = (res.body as RpcBody).result as {
+          isError: boolean;
+          structuredContent: {
+            meta: { syncStatus: string; stale: boolean; staleReason: string | null };
+          };
+        };
+        expect(result.isError).toBe(false);
+        expect(result.structuredContent.meta.syncStatus).toBe('stale');
+        expect(result.structuredContent.meta.stale).toBe(true);
+        expect(result.structuredContent.meta.staleReason).toContain(
+          'Falha ao ler histórico salvo no banco',
+        );
+      }
+    }
+  });
+
+  it('rrHistoryLimit=60 busca e retorna 60 pontos de RR mesmo com windowSize=20', async () => {
+    const sixtyEvents: MmrEvent[] = Array.from({ length: 60 }, (_, idx) => {
+      const ts = new Date(Date.UTC(2026, 11, 23, 14, 0, 0) - idx * 3600 * 1000).toISOString();
+      return makeStoredEvent(
+        `00000000-0000-4000-8000-${String(idx + 1).padStart(12, '0')}`,
+        ts,
+        1500 + (60 - idx),
+        15,
+      );
+    });
+    setupStoredFullAccount({ events: sixtyEvents });
+    const getRecentMmrEventsMock = vi
+      .fn()
+      .mockImplementation((_puuid: string, limit: number) =>
+        Promise.resolve(sixtyEvents.slice(0, limit)),
+      );
+    overrideMock('@/db/repositories/mmr.repo', () => ({
+      getRecentMmrEvents: getRecentMmrEventsMock,
+      getMmrEventsSince: vi.fn().mockResolvedValue(sixtyEvents.slice(0, 10)),
+      getMmrEventsByMatchIds: vi.fn().mockResolvedValue([]),
+      upsertMmrEvents: vi.fn(),
+    }));
+
+    const { handleMcpJsonRpcRequest } = await import('@/server/mcp/server');
+    const res = await handleMcpJsonRpcRequest({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: {
+        name: 'valorant_player_overview',
+        arguments: {
+          region: 'br',
+          name: 'AstraPlayer',
+          tag: 'BR1',
+          windowSize: 20,
+          sections: ['rr_history'],
+          rrHistoryLimit: 60,
+          sync: 'cache_only',
+        },
+      },
+    });
+
+    expect(getRecentMmrEventsMock).toHaveBeenCalledWith('puuid-astra-1', 60);
+    expect(res.kind).toBe('response');
+    if (res.kind === 'response') {
+      const result = (res.body as RpcBody).result as {
+        isError: boolean;
+        structuredContent: { rrHistory: unknown[] };
+      };
+      expect(result.isError).toBe(false);
+      expect(result.structuredContent.rrHistory).toHaveLength(60);
+    }
+  });
+
+  it('sync=cache_only funciona sem HENRIK_API_KEY (nao chama selectValorantProvider)', async () => {
+    setupStoredFullAccount();
+    const selectProviderSpy = vi.fn().mockImplementation(() => {
+      throw new Error('HENRIK_API_KEY ausente');
+    });
+    overrideMock('@/providers/factory', () => ({
+      selectValorantProvider: selectProviderSpy,
+    }));
+
+    const { handleMcpJsonRpcRequest } = await import('@/server/mcp/server');
+    const res = await handleMcpJsonRpcRequest({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: {
+        name: 'valorant_player_overview',
+        arguments: {
+          region: 'br',
+          name: 'AstraPlayer',
+          tag: 'BR1',
+          sync: 'cache_only',
+        },
+      },
+    });
+
+    expect(selectProviderSpy).not.toHaveBeenCalled();
+    expect(res.kind).toBe('response');
+    if (res.kind === 'response') {
+      const result = (res.body as RpcBody).result as { isError: boolean };
+      expect(result.isError).toBe(false);
+    }
+  });
+
+  it('recusa parametros desconhecidos (.strict), queue invalido e numero decimal em pt-BR', async () => {
+    const { handleMcpJsonRpcRequest } = await import('@/server/mcp/server');
+
+    const unknownKey = await handleMcpJsonRpcRequest({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: {
+        name: 'valorant_match_history',
+        arguments: {
+          region: 'br',
+          name: 'AstraPlayer',
+          tag: 'BR1',
+          onlytoday: true,
+        },
+      },
+    });
+    if (unknownKey.kind === 'response') {
+      const res = (unknownKey.body as RpcBody).result as {
+        isError: boolean;
+        content: { text: string }[];
+      };
+      expect(res.isError).toBe(true);
+      expect(res.content[0]?.text).toContain('Parâmetro desconhecido: onlytoday');
+    }
+
+    const badQueue = await handleMcpJsonRpcRequest({
+      jsonrpc: '2.0',
+      id: 2,
+      method: 'tools/call',
+      params: {
+        name: 'valorant_match_history',
+        arguments: {
+          region: 'br',
+          name: 'AstraPlayer',
+          tag: 'BR1',
+          queue: 'deathmatch',
+        },
+      },
+    });
+    if (badQueue.kind === 'response') {
+      const res = (badQueue.body as RpcBody).result as {
+        isError: boolean;
+        content: { text: string }[];
+      };
+      expect(res.isError).toBe(true);
+      expect(res.content[0]?.text).toContain('Fila inválida');
+      expect(res.content[0]?.text).not.toContain('Invalid option');
+    }
+
+    const decimalNumber = await handleMcpJsonRpcRequest({
+      jsonrpc: '2.0',
+      id: 3,
+      method: 'tools/call',
+      params: {
+        name: 'valorant_player_overview',
+        arguments: {
+          region: 'br',
+          name: 'AstraPlayer',
+          tag: 'BR1',
+          windowSize: 5.5,
+        },
+      },
+    });
+    if (decimalNumber.kind === 'response') {
+      const res = (decimalNumber.body as RpcBody).result as {
+        isError: boolean;
+        content: { text: string }[];
+      };
+      expect(res.isError).toBe(true);
+      expect(res.content[0]?.text).toContain('número inteiro');
+    }
+  });
 });
