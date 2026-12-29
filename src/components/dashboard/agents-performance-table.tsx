@@ -8,9 +8,24 @@ import { cn, formatDecimal, formatPercent } from '@/lib/format';
 
 type SortKey = 'matchesCount' | 'winRate' | 'kd' | 'acs' | 'hsPct' | 'adr';
 
-export function AgentsPerformanceTable({ agents }: { agents: AgentPerformance[] }) {
+export function AgentsPerformanceTable({
+  agents,
+}: {
+  agents: AgentPerformance[];
+}) {
   const [sortKey, setSortKey] = useState<SortKey>('matchesCount');
   const [sortDesc, setSortDesc] = useState(true);
+
+  const totalMatches = useMemo(
+    () => agents.reduce((sum, agent) => sum + agent.matchesCount, 0),
+    [agents],
+  );
+  const baseLabel =
+    totalMatches === 0
+      ? '0 partidas na tela'
+      : totalMatches === 1
+        ? 'última 1 da tela'
+        : `últimas ${totalMatches} da tela`;
 
   const sorted = useMemo(() => {
     return [...agents].sort((a, b) => {
@@ -31,9 +46,12 @@ export function AgentsPerformanceTable({ agents }: { agents: AgentPerformance[] 
 
   return (
     <KiboCard className="overflow-hidden">
-      <div className="border-b border-white/[0.07] px-4 py-3.5 sm:px-5">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.07] px-4 py-3.5 sm:px-5">
         <span className="text-xs font-bold uppercase tracking-widest text-slate-300">
           Desempenho por Agente
+        </span>
+        <span className="font-mono text-xs text-slate-400 tabular-nums">
+          {baseLabel}
         </span>
       </div>
 

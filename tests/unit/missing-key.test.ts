@@ -1,16 +1,23 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  forceSyncPlayerDashboard,
+  getPlayerDashboard,
+  resetDashboardCachesForTests,
+} from '@/services/player-dashboard.service';
+import { resetSyncStateForTests } from '@/services/player-sync.service';
 
 describe('sem HENRIK_API_KEY', () => {
   afterEach(() => {
     vi.unstubAllEnvs();
-    vi.resetModules();
+    resetDashboardCachesForTests();
+    resetSyncStateForTests();
   });
 
   it('falha com erro de configuração, sem dados falsos', async () => {
     vi.stubEnv('HENRIK_API_KEY', '');
     vi.stubEnv('DATABASE_URL', '');
-    vi.resetModules();
-    const { getPlayerDashboard, forceSyncPlayerDashboard } = await import('@/services/player-dashboard.service');
+    resetDashboardCachesForTests();
+    resetSyncStateForTests();
     const input = { region: 'br' as const, name: 'Sem Chave', tag: 'T01', timezone: 'America/Sao_Paulo', queue: 'competitive' as const, limit: 20 };
     const expected = { code: 'UPSTREAM_UNAVAILABLE', statusCode: 503, message: expect.stringContaining('HENRIK_API_KEY') };
 

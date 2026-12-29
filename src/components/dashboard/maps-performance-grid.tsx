@@ -1,6 +1,6 @@
 'use client';
 
-import { Award } from 'lucide-react';
+import { AlertTriangle, Award } from 'lucide-react';
 import { KiboBadge, KiboCard } from '@/components/ui/kibo-primitives';
 import type { BestAgentByMapSummary, MapPerformance } from '@/domain/types';
 import { cn, formatDecimal, formatPercent } from '@/lib/format';
@@ -8,22 +8,41 @@ import { cn, formatDecimal, formatPercent } from '@/lib/format';
 export function MapsPerformanceGrid({
   maps,
   bestAgentByMap,
+  analyticsFallback = false,
 }: {
   maps: MapPerformance[];
   bestAgentByMap: BestAgentByMapSummary;
+  analyticsFallback?: boolean;
 }) {
+  const fallbackNotice = analyticsFallback ? (
+    <div
+      role="status"
+      className="flex items-center gap-2 rounded-lg border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-xs text-amber-200"
+    >
+      <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-400" aria-hidden="true" />
+      <span>Histórico completo indisponível agora; exibindo apenas as partidas da tela.</span>
+    </div>
+  ) : null;
+
   if (maps.length === 0) {
     return (
-      <KiboCard className="p-8 text-center text-sm text-slate-400">
-        Sem dados de mapas disponíveis.
-      </KiboCard>
+      <div className="space-y-3">
+        {fallbackNotice}
+        <KiboCard className="p-8 text-center text-sm text-slate-400">
+          Sem dados de mapas disponíveis.
+        </KiboCard>
+      </div>
     );
   }
 
-  const baseCount = bestAgentByMap.analyzedMatchesCount;
+  const mapsTotal = maps.reduce((sum, m) => sum + m.matchesCount, 0);
+  const baseCount =
+    bestAgentByMap.analyzedMatchesCount > 0 ? bestAgentByMap.analyzedMatchesCount : mapsTotal;
 
   return (
     <div className="space-y-3">
+      {fallbackNotice}
+
       {baseCount > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-xs text-slate-400">
           <span>

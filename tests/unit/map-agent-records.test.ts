@@ -41,6 +41,7 @@ vi.mock('@/db/repositories/matches.repo', () => ({
 vi.mock('@/db/repositories/mmr.repo', () => ({
   getRecentMmrEvents: mocks.getRecentMmrEvents,
   getMmrEventsSince: mocks.getMmrEventsSince,
+  getMmrEventsByMatchIds: vi.fn().mockResolvedValue([]),
   upsertMmrEvents: mocks.upsertMmrEvents,
 }));
 
@@ -51,6 +52,7 @@ vi.mock('@/db/repositories/snapshots.repo', () => ({
 vi.mock('@/db/repositories/locks.repo', () => ({
   acquireDbSyncLock: mocks.acquireDbSyncLock,
   releaseDbSyncLock: mocks.releaseDbSyncLock,
+  consumeDbHenrikQuota: vi.fn().mockResolvedValue({ allowed: true }),
   getDbProviderHealth: vi.fn().mockResolvedValue(null),
   upsertDbProviderHealth: vi.fn().mockResolvedValue(undefined),
 }));

@@ -1,3 +1,4 @@
+import { isRemakeMatch } from './metrics';
 import { getTodayLocalDate, shiftLocalDateKey, toLocalDateKey } from './timezone';
 import type {
   DailyRrEntry,
@@ -85,7 +86,9 @@ export function computeDailyRrTimeline(input: ComputeDailyRrTimelineInput): RrDa
   const seenCompetitiveMatchIds = new Set<string>();
   const matchIdsByDate = new Map<string, Set<string>>();
   for (const m of matches) {
-    if (m.queueId !== 'competitive' || m.isRemake) continue;
+    if (m.queueId !== 'competitive') continue;
+    const ev = uniqueByMatch.get(m.matchId);
+    if (isRemakeMatch(m, ev?.rrDelta)) continue;
     if (seenCompetitiveMatchIds.has(m.matchId)) continue;
     seenCompetitiveMatchIds.add(m.matchId);
     const key = toLocalDateKey(m.startedAt, timezone);

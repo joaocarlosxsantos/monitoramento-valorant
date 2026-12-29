@@ -1,12 +1,18 @@
 'use client';
 
-import { Crosshair, Info, Swords } from 'lucide-react';
+import { AlertTriangle, Crosshair, Info, Swords } from 'lucide-react';
 import { KiboCard, KiboKpiTile } from '@/components/ui/kibo-primitives';
 import { AnimatedProgressBar } from '@/components/ui/motion-primitives';
 import type { RoundStatsSummary } from '@/domain/types';
 import { formatDecimal, formatPercent } from '@/lib/format';
 
-export function RoundStatsSection({ roundStats }: { roundStats: RoundStatsSummary }) {
+export function RoundStatsSection({
+  roundStats,
+  analyticsFallback = false,
+}: {
+  roundStats: RoundStatsSummary;
+  analyticsFallback?: boolean;
+}) {
   const maxWeaponKills = roundStats.topWeapons[0]?.kills ?? 0;
 
   return (
@@ -27,6 +33,16 @@ export function RoundStatsSection({ roundStats }: { roundStats: RoundStatsSummar
           {roundStats.totalRounds === 1 ? 'round' : 'rounds'}
         </span>
       </div>
+
+      {analyticsFallback && (
+        <div
+          role="status"
+          className="flex items-center gap-2 border-b border-amber-500/25 bg-amber-500/10 px-4 py-2 text-xs text-amber-200 sm:px-5"
+        >
+          <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-400" aria-hidden="true" />
+          <span>Histórico completo indisponível agora; exibindo apenas as partidas da tela.</span>
+        </div>
+      )}
 
       {roundStats.analyzedMatchesCount === 0 ? (
         <div className="space-y-1 p-8 text-center">

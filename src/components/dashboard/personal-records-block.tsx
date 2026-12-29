@@ -1,6 +1,6 @@
 'use client';
 
-import { Crosshair, Flame, Skull, Trophy, Zap } from 'lucide-react';
+import { AlertTriangle, Crosshair, Flame, Skull, Trophy, Zap } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { KiboCard } from '@/components/ui/kibo-primitives';
 import type { PersonalRecordItem, PersonalRecordsSummary } from '@/domain/types';
@@ -60,8 +60,10 @@ function RecordTile({
 
 export function PersonalRecordsBlock({
   personalRecords,
+  analyticsFallback = false,
 }: {
   personalRecords: PersonalRecordsSummary;
+  analyticsFallback?: boolean;
 }) {
   const count = personalRecords.analyzedMatchesCount;
 
@@ -78,6 +80,16 @@ export function PersonalRecordsBlock({
           em {count} {count === 1 ? 'partida' : 'partidas'}
         </span>
       </div>
+
+      {analyticsFallback && (
+        <div
+          role="status"
+          className="flex items-center gap-2 border-b border-amber-500/25 bg-amber-500/10 px-4 py-2 text-xs text-amber-200 sm:px-5"
+        >
+          <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-400" aria-hidden="true" />
+          <span>Histórico completo indisponível agora; exibindo apenas as partidas da tela.</span>
+        </div>
+      )}
 
       {count === 0 ? (
         <div className="p-5 text-center text-xs text-slate-400">

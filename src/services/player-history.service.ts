@@ -70,6 +70,11 @@ export function getBackfillCooldownRemaining(puuid: string): number {
   return Math.ceil(BACKFILL_COOLDOWN_SECONDS - elapsedSec);
 }
 
+export function resetBackfillStateForTests(): void {
+  activeBackfillLocks.clear();
+  backfillCooldownTimestamps.clear();
+}
+
 export async function backfillPlayerHistory(
   input: BackfillPlayerHistoryInput,
 ): Promise<BackfillPlayerHistoryResult> {
@@ -129,6 +134,7 @@ export async function backfillPlayerHistory(
   activeBackfillLocks.add(lockKey);
 
   try {
+    let partialPageError: unknown = null;
     const fetched = await provider.getRecentMatches({
       region: dbAccount.region as Region,
       platform: (dbAccount.platform as Platform) || 'pc',
@@ -136,9 +142,22 @@ export async function backfillPlayerHistory(
       mode: 'competitive',
       size: BACKFILL_PAGE_SIZE,
       start: input.start,
+      onPartialPageError: (err) => {
+        partialPageError = err;
+      },
     });
 
-    await recordProviderSuccess(provider.name);
+    if (partialPageError !== null) {
+      if (isTransientProviderError(partialPageError)) {
+        await recordProviderFailure(
+          provider.name,
+          partialPageError.statusCode ?? 503,
+          partialPageError.retryAfterSec,
+        );
+      }
+    } else {
+      await recordProviderSuccess(provider.name);
+    }
     backfillCooldownTimestamps.set(dbAccount.puuid, Date.now());
 
     await upsertMatchesAndStats(fetched).catch((dbErr) => {
@@ -165,7 +184,8 @@ export async function backfillPlayerHistory(
 
     const nextStart = input.start + fetched.length;
     const reachedEnd =
-      fetched.length < BACKFILL_PAGE_SIZE || nextStart >= MAX_MATCHES_LIMIT;
+      nextStart >= MAX_MATCHES_LIMIT ||
+      (partialPageError === null && fetched.length < BACKFILL_PAGE_SIZE);
 
     return {
       status: 'ok',
@@ -327,6 +347,7 @@ export async function backfillPlayerHistoryGap(
 
       const pageSize = Math.min(BACKFILL_PAGE_SIZE, MAX_MATCHES_LIMIT - currentStart);
       attemptedUpstream = true;
+      let partialPageError: unknown = null;
       const fetched = await provider.getRecentMatches({
         region: input.account.region,
         platform: input.account.platform,
@@ -334,10 +355,23 @@ export async function backfillPlayerHistoryGap(
         mode: 'competitive',
         size: pageSize,
         start: currentStart,
+        onPartialPageError: (err) => {
+          partialPageError = err;
+        },
       });
 
       pagesFetched += 1;
-      await recordProviderSuccess(provider.name);
+      if (partialPageError !== null) {
+        if (isTransientProviderError(partialPageError)) {
+          await recordProviderFailure(
+            provider.name,
+            partialPageError.statusCode ?? 503,
+            partialPageError.retryAfterSec,
+          );
+        }
+      } else {
+        await recordProviderSuccess(provider.name);
+      }
 
       if (fetched.length > 0) {
         allFetched.push(...fetched);
@@ -355,6 +389,15 @@ export async function backfillPlayerHistoryGap(
           status: 'closed',
           matches: allFetched,
           pagesFetched,
+        };
+      }
+
+      if (partialPageError !== null) {
+        return {
+          status: 'incomplete',
+          matches: allFetched,
+          pagesFetched,
+          reason: 'provider_error',
         };
       }
 

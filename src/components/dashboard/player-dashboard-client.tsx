@@ -1,6 +1,6 @@
 'use client';
 
-import { AlertCircle, ArrowLeft, RefreshCw } from 'lucide-react';
+import { AlertCircle, AlertTriangle, ArrowLeft, RefreshCw } from 'lucide-react';
 import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { saveRecentAccount } from '@/components/search/recent-storage';
@@ -229,7 +229,7 @@ export function PlayerDashboardClient({
       setSyncMessage(
         dto.meta.dataSource === 'cache-fallback'
           ? (dto.meta.staleReason ?? 'Não foi possível atualizar agora. Mantendo os últimos dados salvos.')
-          : 'Dados atualizados com sucesso.',
+          : (dto.meta.staleReason ?? 'Dados atualizados com sucesso.'),
       );
     } catch {
       setSyncMessage('Erro de rede ao sincronizar. Mantendo dados atuais.');
@@ -478,12 +478,18 @@ export function PlayerDashboardClient({
 
       {/* Performance by Time of Day & Weekday */}
       <StaggerItem>
-        <TimePerformanceSection timePerformance={data.timePerformance} />
+        <TimePerformanceSection
+          timePerformance={data.timePerformance}
+          analyticsFallback={data.meta.analyticsFallback}
+        />
       </StaggerItem>
 
       {/* Round-level Stats: KAST, First Bloods, Clutches & Top Weapons */}
       <StaggerItem>
-        <RoundStatsSection roundStats={data.roundStats} />
+        <RoundStatsSection
+          roundStats={data.roundStats}
+          analyticsFallback={data.meta.analyticsFallback}
+        />
       </StaggerItem>
 
       {/* Tracker.gg Tabs: Matches / Agents / Maps */}
@@ -500,28 +506,44 @@ export function PlayerDashboardClient({
           />
 
           {activeTab === 'matches' && (
-            <MatchHistoryTable
-              matches={data.recentMatches}
-              region={data.account.region}
-              ownerPuuid={data.account.puuid}
-              ownerName={data.account.gameName}
-              ownerTag={data.account.tagLine}
-              hasMore={data.matchesPagination.hasMore}
-              maxLimit={data.matchesPagination.maxLimit}
-              isLoadingMore={isLoadingMore}
-              loadMoreError={loadMoreError}
-              onLoadMore={handleLoadMore}
-              isBackfilling={isBackfilling}
-              backfillCooldownSec={backfillCooldownSec}
-              backfillReachedEnd={backfillReachedEnd}
-              backfillMessage={backfillMessage}
-              backfillError={backfillError}
-              onBackfillOlder={handleBackfillOlder}
-            />
+            <div className="space-y-3">
+              {data.meta.analyticsFallback && (
+                <div
+                  role="status"
+                  className="flex items-center gap-2 rounded-lg border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-xs text-amber-200"
+                >
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-400" aria-hidden="true" />
+                  <span>
+                    Histórico completo indisponível agora; horários, rounds, mapas e recordes exibem apenas as partidas da tela.
+                  </span>
+                </div>
+              )}
+              <MatchHistoryTable
+                matches={data.recentMatches}
+                region={data.account.region}
+                ownerPuuid={data.account.puuid}
+                ownerName={data.account.gameName}
+                ownerTag={data.account.tagLine}
+                hasMore={data.matchesPagination.hasMore}
+                maxLimit={data.matchesPagination.maxLimit}
+                isLoadingMore={isLoadingMore}
+                loadMoreError={loadMoreError}
+                onLoadMore={handleLoadMore}
+                isBackfilling={isBackfilling}
+                backfillCooldownSec={backfillCooldownSec}
+                backfillReachedEnd={backfillReachedEnd}
+                backfillMessage={backfillMessage}
+                backfillError={backfillError}
+                onBackfillOlder={handleBackfillOlder}
+              />
+            </div>
           )}
           {activeTab === 'agents' && (
             <div className="space-y-4">
-              <PersonalRecordsBlock personalRecords={data.personalRecords} />
+              <PersonalRecordsBlock
+                personalRecords={data.personalRecords}
+                analyticsFallback={data.meta.analyticsFallback}
+              />
               <AgentsPerformanceTable agents={data.agents} />
             </div>
           )}
@@ -529,6 +551,7 @@ export function PlayerDashboardClient({
             <MapsPerformanceGrid
               maps={data.maps}
               bestAgentByMap={data.bestAgentByMap}
+              analyticsFallback={data.meta.analyticsFallback}
             />
           )}
         </div>

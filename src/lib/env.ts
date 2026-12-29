@@ -62,3 +62,7 @@ export function isHenrikConfigured(): boolean {
   const env = getServerEnv();
   return env.HENRIK_API_KEY.length > 0;
 }
+
+export function resetEnvWarningsForTests(): void {
+  warned.clear();
+}

@@ -12,6 +12,7 @@ import type {
 export type ProviderErrorCode =
   | 'NOT_FOUND'
   | 'RATE_LIMITED'
+  | 'LOCAL_QUOTA_EXCEEDED'
   | 'UPSTREAM_UNAVAILABLE'
   | 'TIMEOUT'
   | 'INVALID_RESPONSE'
@@ -72,6 +73,7 @@ export interface ValorantDataProvider {
     mode?: QueueMode;
     size?: number;
     start?: number;
+    onPartialPageError?: (error: unknown) => void;
   }): Promise<MatchPlayerRecord[]>;
 
   getMatchDetail?(input: {

@@ -1,6 +1,26 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { GET } from '@/app/api/match/[region]/[matchId]/route';
 import { mapHenrikMatchDetail, normalizeRoundOutcome } from '@/providers/henrikdev/mappers';
 import { HenrikMatchV4ResponseSchema } from '@/providers/henrikdev/schemas';
+import { resetCircuitBreakerForTests } from '@/services/circuit-breaker.service';
+import { clearMatchDetailCacheForTests } from '@/services/match-detail.service';
+import { resetRateLimitBucketsForTests } from '@/services/rate-limit.service';
+
+const routeMocks = vi.hoisted(() => ({
+  findMatchById: vi.fn(),
+  getMatchDetail: vi.fn(),
+}));
+
+vi.mock('@/db/repositories/matches.repo', () => ({
+  findMatchById: routeMocks.findMatchById,
+}));
+
+vi.mock('@/providers/factory', () => ({
+  selectValorantProvider: () => ({
+    name: 'henrikdev',
+    getMatchDetail: routeMocks.getMatchDetail,
+  }),
+}));
 
 const VALID_MATCH_ID = 'a1b2c3d4-e5f6-4789-abcd-ef1234567890';
 const SECOND_MATCH_ID = 'b2c3d4e5-f6a7-4890-bcde-fa2345678901';
@@ -211,32 +231,24 @@ describe('mapHenrikMatchDetail', () => {
 });
 
 describe('GET /api/match/[region]/[matchId]', () => {
-  const findMatchByIdMock = vi.fn();
-  const getMatchDetailMock = vi.fn();
+  const findMatchByIdMock = routeMocks.findMatchById;
+  const getMatchDetailMock = routeMocks.getMatchDetail;
 
   beforeEach(() => {
-    vi.resetModules();
+    clearMatchDetailCacheForTests();
+    resetCircuitBreakerForTests();
+    resetRateLimitBucketsForTests();
     findMatchByIdMock.mockReset();
     getMatchDetailMock.mockReset();
-
-    vi.doMock('@/db/repositories/matches.repo', () => ({
-      findMatchById: findMatchByIdMock,
-    }));
-    vi.doMock('@/providers/factory', () => ({
-      selectValorantProvider: () => ({
-        name: 'henrikdev',
-        getMatchDetail: getMatchDetailMock,
-      }),
-    }));
   });
 
   afterEach(() => {
-    vi.doUnmock('@/db/repositories/matches.repo');
-    vi.doUnmock('@/providers/factory');
+    clearMatchDetailCacheForTests();
+    resetCircuitBreakerForTests();
+    resetRateLimitBucketsForTests();
   });
 
   async function callRoute(region: string, matchId: string, ip = '10.0.0.1') {
-    const { GET } = await import('@/app/api/match/[region]/[matchId]/route');
     const request = new Request(`https://valpulse.test/api/match/${region}/${matchId}`, {
       headers: { 'x-real-ip': ip },
     });

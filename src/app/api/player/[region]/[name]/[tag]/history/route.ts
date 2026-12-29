@@ -3,7 +3,11 @@ import { HistoryBackfillBodySchema, PlayerPathParamsSchema } from '@/domain/vali
 import { AppError, toApiErrorResponse } from '@/lib/errors';
 import { backfillPlayerHistory } from '@/services/player-history.service';
 import { mapProviderErrorToAppError } from '@/services/player-sync.service';
-import { enforceRateLimit, extractClientIp } from '@/services/rate-limit.service';
+import {
+  enforceRateLimit,
+  extractClientIp,
+  runWithHenrikQuotaContext,
+} from '@/services/rate-limit.service';
 
 export const dynamic = 'force-dynamic';
 
@@ -57,14 +61,18 @@ export async function POST(
       throw new AppError('VALIDATION_ERROR', firstMsg, 400);
     }
 
-    const result = await backfillPlayerHistory({
-      region: parsedParams.data.region,
-      name: parsedParams.data.name,
-      tag: parsedParams.data.tag,
-      timezone: parsedBody.data.tz ?? 'America/Sao_Paulo',
-      start: parsedBody.data.start,
-      limit: parsedBody.data.limit,
-    });
+    const result = await runWithHenrikQuotaContext(
+      { clientIp: ip, category: 'history' },
+      () =>
+        backfillPlayerHistory({
+          region: parsedParams.data.region,
+          name: parsedParams.data.name,
+          tag: parsedParams.data.tag,
+          timezone: parsedBody.data.tz ?? 'America/Sao_Paulo',
+          start: parsedBody.data.start,
+          limit: parsedBody.data.limit,
+        }),
+    );
 
     if (result.status === 'already_running') {
       return NextResponse.json(

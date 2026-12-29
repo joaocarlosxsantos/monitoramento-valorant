@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import '@/app/api/player/[region]/[name]/[tag]/route';
 import type { MatchPlayerRecord, MmrEvent } from '@/domain/types';
 import {
   DEFAULT_MATCHES_LIMIT,
@@ -6,6 +7,10 @@ import {
   PlayerQuerySchema,
   SyncRequestBodySchema,
 } from '@/domain/validators';
+import { resetCircuitBreakerForTests } from '@/services/circuit-breaker.service';
+import { resetDashboardCachesForTests } from '@/services/player-dashboard.service';
+import { resetSyncStateForTests } from '@/services/player-sync.service';
+import { resetRateLimitBucketsForTests } from '@/services/rate-limit.service';
 
 const mocks = vi.hoisted(() => ({
   findAccountByLookup: vi.fn(),
@@ -42,6 +47,7 @@ vi.mock('@/db/repositories/matches.repo', () => ({
 vi.mock('@/db/repositories/mmr.repo', () => ({
   getRecentMmrEvents: mocks.getRecentMmrEvents,
   getMmrEventsSince: mocks.getMmrEventsSince,
+  getMmrEventsByMatchIds: vi.fn().mockResolvedValue([]),
   upsertMmrEvents: mocks.upsertMmrEvents,
 }));
 
@@ -52,6 +58,7 @@ vi.mock('@/db/repositories/snapshots.repo', () => ({
 vi.mock('@/db/repositories/locks.repo', () => ({
   acquireDbSyncLock: mocks.acquireDbSyncLock,
   releaseDbSyncLock: mocks.releaseDbSyncLock,
+  consumeDbHenrikQuota: vi.fn().mockResolvedValue({ allowed: true }),
   getDbProviderHealth: vi.fn().mockResolvedValue(null),
   upsertDbProviderHealth: vi.fn().mockResolvedValue(undefined),
 }));
@@ -153,7 +160,10 @@ function makeMmrEvent(index: number, playedAtIso: string, rrDelta: number, eloAf
 beforeEach(() => {
   vi.useFakeTimers();
   vi.setSystemTime(new Date('2026-12-23T18:00:00.000Z'));
-  vi.resetModules();
+  resetDashboardCachesForTests();
+  resetSyncStateForTests();
+  resetRateLimitBucketsForTests();
+  resetCircuitBreakerForTests();
   vi.clearAllMocks();
   mocks.getRecentMmrEvents.mockResolvedValue([]);
   mocks.getMmrEventsSince.mockResolvedValue([]);

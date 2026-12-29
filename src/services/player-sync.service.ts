@@ -83,6 +83,11 @@ export function getNextManualSyncIso(
   return new Date(Date.now() + remaining * 1000).toISOString();
 }
 
+export function resetSyncStateForTests(): void {
+  activeMemoryLocks.clear();
+  manualSyncTimestamps.clear();
+}
+
 function isTransientProviderError(err: unknown): err is ProviderError {
   return (
     err instanceof ProviderError &&
@@ -140,6 +145,7 @@ export async function syncPlayerAccount(input: {
     }
 
     // 2. Fetch MMR, MMR History, and Matches concurrently
+    let matchesPartialError: unknown = null;
     const [mmrRes, historyRes, matchesRes] = await Promise.allSettled([
       input.provider.getCurrentMmr({
         region: account.region,
@@ -158,6 +164,9 @@ export async function syncPlayerAccount(input: {
         puuid: account.puuid,
         mode: 'competitive',
         size: 20,
+        onPartialPageError: (err) => {
+          matchesPartialError = err;
+        },
       }),
     ]);
 
@@ -179,6 +188,17 @@ export async function syncPlayerAccount(input: {
       throw mmrRes.reason;
     }
 
+    // Never persist or serve a brand-new account with 0 matches caused by quota/rate-limit refusal.
+    if (
+      !input.knownAccount &&
+      matchesRes.status === 'rejected' &&
+      matchesRes.reason instanceof ProviderError &&
+      (matchesRes.reason.code === 'LOCAL_QUOTA_EXCEEDED' ||
+        matchesRes.reason.code === 'RATE_LIMITED')
+    ) {
+      throw matchesRes.reason;
+    }
+
     const mmr: MmrSnapshot =
       mmrRes.status === 'fulfilled'
         ? mmrRes.value
@@ -196,17 +216,25 @@ export async function syncPlayerAccount(input: {
     const mmrEvents = historyRes.status === 'fulfilled' ? historyRes.value : [];
     const matches = matchesRes.status === 'fulfilled' ? matchesRes.value : [];
     const syncedAt = new Date();
-    const isPartial = rejected.length > 0;
+    const isPartial = rejected.length > 0 || matchesPartialError !== null;
 
-    // A transient failure in history/matches must still count against the circuit breaker.
-    const transient = rejected.map((r) => r.reason).find(isTransientProviderError);
+    // A transient failure in history/matches (including a partial 2nd page) must still count
+    // against the circuit breaker, while local quota refusals keep the circuit closed.
+    const failureReasons = [
+      ...rejected.map((r) => r.reason),
+      ...(matchesPartialError !== null ? [matchesPartialError] : []),
+    ];
+    const hadLocalQuotaRefusal = failureReasons.some(
+      (reason) => reason instanceof ProviderError && reason.code === 'LOCAL_QUOTA_EXCEEDED',
+    );
+    const transient = failureReasons.find(isTransientProviderError);
     if (transient) {
       await recordProviderFailure(
         input.provider.name,
         transient.statusCode ?? 503,
         transient.retryAfterSec,
       );
-    } else {
+    } else if (!isPartial) {
       await recordProviderSuccess(input.provider.name);
     }
 
@@ -245,7 +273,9 @@ export async function syncPlayerAccount(input: {
       }
     }
 
-    if (input.provider.getStoredMmrHistory) {
+    // Skip best-effort stored-mmr-history when a local quota refusal already happened
+    // in this sync to avoid pointless quota checks and DB round-trips.
+    if (input.provider.getStoredMmrHistory && !hadLocalQuotaRefusal) {
       try {
         const storedEvents = await input.provider.getStoredMmrHistory({
           region: account.region,
@@ -340,6 +370,7 @@ export function mapProviderErrorToAppError(err: unknown): AppError {
           404,
         );
       case 'RATE_LIMITED':
+      case 'LOCAL_QUOTA_EXCEEDED':
         return new AppError(
           'RATE_LIMITED',
           'A API do Valorant atingiu o limite temporário de consultas. Tente novamente em instantes.',
