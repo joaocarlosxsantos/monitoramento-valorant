@@ -35,7 +35,7 @@ function RecordTile({
       <div
         className={cn(
           'mt-1.5 font-mono text-xl font-bold tracking-tight tabular-nums',
-          record ? accentClass : 'text-slate-500',
+          record ? accentClass : 'text-slate-400',
         )}
       >
         {valueText}
@@ -52,7 +52,7 @@ function RecordTile({
           </span>
         </div>
       ) : (
-        <div className="mt-1 text-[11px] text-slate-500">{emptyHint}</div>
+        <div className="mt-1 text-[11px] text-slate-400">{emptyHint}</div>
       )}
     </div>
   );
@@ -61,9 +61,11 @@ function RecordTile({
 export function PersonalRecordsBlock({
   personalRecords,
   analyticsFallback = false,
+  variant = 'default',
 }: {
   personalRecords: PersonalRecordsSummary;
   analyticsFallback?: boolean;
+  variant?: 'default' | 'sidebar';
 }) {
   const count = personalRecords.analyzedMatchesCount;
 
@@ -96,7 +98,12 @@ export function PersonalRecordsBlock({
           Sem partidas competitivas suficientes para calcular recordes pessoais.
         </div>
       ) : (
-        <div className="grid grid-cols-1 gap-2.5 p-3.5 sm:grid-cols-2 sm:p-4 lg:grid-cols-4">
+        <div
+          className={cn(
+            'grid grid-cols-1 gap-2.5 p-3.5 sm:grid-cols-2 sm:p-4',
+            variant === 'sidebar' ? 'xl:grid-cols-2' : 'lg:grid-cols-4',
+          )}
+        >
           <RecordTile
             label="Maior nº de abates"
             icon={<Skull className="h-3.5 w-3.5 text-[#FF7B86]" />}

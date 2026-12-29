@@ -4,14 +4,16 @@ import { AlertTriangle, Crosshair, Info, Swords } from 'lucide-react';
 import { KiboCard, KiboKpiTile } from '@/components/ui/kibo-primitives';
 import { AnimatedProgressBar } from '@/components/ui/motion-primitives';
 import type { RoundStatsSummary } from '@/domain/types';
-import { formatDecimal, formatPercent } from '@/lib/format';
+import { cn, formatDecimal, formatPercent } from '@/lib/format';
 
 export function RoundStatsSection({
   roundStats,
   analyticsFallback = false,
+  variant = 'default',
 }: {
   roundStats: RoundStatsSummary;
   analyticsFallback?: boolean;
+  variant?: 'default' | 'sidebar';
 }) {
   const maxWeaponKills = roundStats.topWeapons[0]?.kills ?? 0;
 
@@ -55,7 +57,12 @@ export function RoundStatsSection({
         </div>
       ) : (
         <div className="space-y-4 p-4 sm:p-5">
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div
+            className={cn(
+              'grid grid-cols-1 gap-3 sm:grid-cols-2',
+              variant === 'sidebar' ? 'xl:grid-cols-2' : 'lg:grid-cols-4',
+            )}
+          >
             <KiboKpiTile
               label="KAST%"
               value={formatPercent(roundStats.kastPct)}
@@ -116,7 +123,7 @@ export function RoundStatsSection({
             </div>
 
             {roundStats.topWeapons.length === 0 ? (
-              <p className="py-4 text-center text-xs text-slate-500">
+              <p className="py-4 text-center text-xs text-slate-400">
                 Sem abates por arma registrados nas partidas analisadas.
               </p>
             ) : (
@@ -161,8 +168,8 @@ export function RoundStatsSection({
             )}
           </div>
 
-          <p className="flex items-start gap-1.5 text-[11px] text-slate-500">
-            <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-500" aria-hidden="true" />
+          <p className="flex items-start gap-1.5 text-[11px] text-slate-400">
+            <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden="true" />
             <span>
               Metodologia: janela de trade de 5 s para KAST; revives durante o round podem afetar a contagem de clutches (1vN).
             </span>
