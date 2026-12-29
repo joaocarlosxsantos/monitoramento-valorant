@@ -45,6 +45,7 @@ vi.mock('@/db/repositories/locks.repo', () => ({
   acquireDbSyncLock: vi.fn().mockResolvedValue(true),
   releaseDbSyncLock: vi.fn().mockResolvedValue(undefined),
   consumeDbRateLimit: vi.fn().mockResolvedValue(1),
+  consumeDbHenrikQuota: vi.fn().mockResolvedValue({ allowed: true }),
   getDbProviderHealth: vi.fn().mockResolvedValue(null),
   upsertDbProviderHealth: vi.fn().mockResolvedValue(undefined),
 }));
@@ -254,7 +255,31 @@ describe('Remake reconciliation independence from limit (DB MMR lookup by matchI
     expect(dto40.roundStats.analyzedMatchesCount).toBe(45);
     expect(dto20.partyStats.analyzedMatchesCount).toBe(45);
     expect(dto40.partyStats.analyzedMatchesCount).toBe(45);
-    expect(getMmrEventsByMatchIdsMock).toHaveBeenCalled();
+    expect(getMmrEventsByMatchIdsMock).toHaveBeenCalledTimes(2);
+    // Só busca RR no banco para partidas curtas (roundsPlayed <= 5), nunca para as de 20 rounds.
+    const fetchedIds20 = (getMmrEventsByMatchIdsMock.mock.calls[0]?.[1] as string[]) ?? [];
+    expect([...fetchedIds20].sort()).toEqual(['match-34', 'match-45', 'match-46']);
+  });
+
+  it('não executa getMmrEventsByMatchIds quando todas as partidas sem RR têm roundsPlayed > 5', async () => {
+    const normalMatches = Array.from({ length: 60 }, (_, idx) => makeMatch(idx, { roundsPlayed: 20 }));
+    getRecentMmrEventsMock.mockResolvedValue([]);
+    getRecentMatchPlayerStatsMock.mockResolvedValue(normalMatches.slice(0, 21));
+    getCompetitiveMatchesForAnalyticsMock.mockResolvedValue(normalMatches);
+    getCompetitiveMatchesWithPartyDataMock.mockResolvedValue(normalMatches);
+
+    const { dto } = await getPlayerDashboard({
+      region: 'br',
+      name: 'SurrenderTest',
+      tag: 'BR1',
+      timezone: 'America/Sao_Paulo',
+      queue: 'competitive',
+      limit: 20,
+      allowRevalidate: false,
+    });
+
+    expect(dto.bestAgentByMap.analyzedMatchesCount).toBe(60);
+    expect(getMmrEventsByMatchIdsMock).not.toHaveBeenCalled();
   });
 
   it('computeDailyRrTimeline usa isRemakeMatch e inclui rendição válida de 5 rounds com rrDelta != 0', () => {

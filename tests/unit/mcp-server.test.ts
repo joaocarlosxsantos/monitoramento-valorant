@@ -82,6 +82,7 @@ vi.mock('@/db/repositories/locks.repo', async (importOriginal) => {
     'acquireDbSyncLock',
     'releaseDbSyncLock',
     'consumeDbRateLimit',
+    'consumeDbHenrikQuota',
     'getDbProviderHealth',
     'upsertDbProviderHealth',
   ]);

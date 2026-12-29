@@ -188,6 +188,17 @@ export async function syncPlayerAccount(input: {
       throw mmrRes.reason;
     }
 
+    // Never persist or serve a brand-new account with 0 matches caused by quota/rate-limit refusal.
+    if (
+      !input.knownAccount &&
+      matchesRes.status === 'rejected' &&
+      matchesRes.reason instanceof ProviderError &&
+      (matchesRes.reason.code === 'LOCAL_QUOTA_EXCEEDED' ||
+        matchesRes.reason.code === 'RATE_LIMITED')
+    ) {
+      throw matchesRes.reason;
+    }
+
     const mmr: MmrSnapshot =
       mmrRes.status === 'fulfilled'
         ? mmrRes.value
@@ -213,6 +224,9 @@ export async function syncPlayerAccount(input: {
       ...rejected.map((r) => r.reason),
       ...(matchesPartialError !== null ? [matchesPartialError] : []),
     ];
+    const hadLocalQuotaRefusal = failureReasons.some(
+      (reason) => reason instanceof ProviderError && reason.code === 'LOCAL_QUOTA_EXCEEDED',
+    );
     const transient = failureReasons.find(isTransientProviderError);
     if (transient) {
       await recordProviderFailure(
@@ -259,7 +273,9 @@ export async function syncPlayerAccount(input: {
       }
     }
 
-    if (input.provider.getStoredMmrHistory) {
+    // Skip best-effort stored-mmr-history when a local quota refusal already happened
+    // in this sync to avoid pointless quota checks and DB round-trips.
+    if (input.provider.getStoredMmrHistory && !hadLocalQuotaRefusal) {
       try {
         const storedEvents = await input.provider.getStoredMmrHistory({
           region: account.region,

@@ -56,6 +56,7 @@ vi.mock('@/db/repositories/locks.repo', () => ({
   getDbProviderHealth: mocks.getDbProviderHealth,
   upsertDbProviderHealth: mocks.upsertDbProviderHealth,
   consumeDbRateLimit: mocks.consumeDbRateLimit,
+  consumeDbHenrikQuota: vi.fn().mockResolvedValue({ allowed: true }),
 }));
 
 vi.mock('@/providers/factory', () => ({

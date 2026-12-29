@@ -44,6 +44,7 @@ vi.mock('@/db/repositories/locks.repo', () => ({
   acquireDbSyncLock: vi.fn().mockResolvedValue(true),
   releaseDbSyncLock: vi.fn().mockResolvedValue(undefined),
   consumeDbRateLimit: vi.fn().mockResolvedValue(1),
+  consumeDbHenrikQuota: vi.fn().mockResolvedValue({ allowed: true }),
   getDbProviderHealth: vi.fn().mockResolvedValue(null),
   upsertDbProviderHealth: vi.fn().mockResolvedValue(undefined),
 }));
@@ -143,9 +144,16 @@ describe('analyticsFallback flag on dashboard response', () => {
   });
 
   it('define analyticsFallback=true quando getCompetitiveMatchesForAnalytics falha e cai para exatamente limit partidas da janela (sem a 21ª de hasMore)', async () => {
-    const windowMatches = Array.from({ length: 21 }, (_, idx) =>
-      makeMatch(`m-${idx}`, idx % 2 === 0 ? 'Ascent' : 'Bind'),
-    );
+    const now = new Date('2026-12-23T18:00:00.000Z');
+    const windowMatches = Array.from({ length: 21 }, (_, idx) => ({
+      ...makeMatch(`m-${idx}`, idx % 2 === 0 ? 'Ascent' : 'Bind'),
+      // Coloca as 20 primeiras em 2026-12-22 e a 21ª (sonda de hasMore) em 2026-12-20
+      // para garantir que computeDailyRrTimeline também use exatamente `limit` partidas.
+      startedAt:
+        idx < 20
+          ? new Date(now.getTime() - (24 + idx * 0.1) * 60 * 60 * 1000).toISOString()
+          : '2026-12-20T15:00:00.000Z',
+    }));
     getRecentMatchPlayerStatsMock.mockResolvedValue(windowMatches);
     getCompetitiveMatchesForAnalyticsMock.mockRejectedValue(new Error('db timeout'));
 
@@ -163,7 +171,10 @@ describe('analyticsFallback flag on dashboard response', () => {
     expect(dto.maps.map((m) => m.mapName).sort()).toEqual(['Ascent', 'Bind']);
     expect(dto.bestAgentByMap.analyzedMatchesCount).toBe(20);
     expect(dto.personalRecords.analyzedMatchesCount).toBe(20);
+    expect(dto.timePerformance.analyzedMatchesCount).toBe(20);
     expect(dto.matchesPagination.hasMore).toBe(true);
+    // A 21ª partida (2026-12-20) não deve entrar na linha do tempo de RR no fallback
+    expect(dto.rrTimeline.days.find((d) => d.localDate === '2026-12-20')?.matchesCount ?? 0).toBe(0);
   });
 
   it('define analyticsFallback=false quando getCompetitiveMatchesForAnalytics sucede', async () => {

@@ -132,7 +132,8 @@ async function loadMissingMmrEventsForMatches(
   for (const group of matchGroups) {
     if (!group) continue;
     for (const match of group) {
-      if (!knownMatchIds.has(match.matchId)) {
+      // Only short matches (<= 5 rounds) depend on rrDelta to distinguish remakes from surrenders.
+      if (match.roundsPlayed <= 5 && !knownMatchIds.has(match.matchId)) {
         missingIds.add(match.matchId);
       }
     }
@@ -343,9 +344,10 @@ function assembleDashboardDto(input: {
     timezone: input.timezone,
     now,
   });
+  const analyticsSource = input.analyticsMatches ?? input.matches.slice(0, input.limit);
   const rrTimeline = computeDailyRrTimeline({
     mmrEvents: mergedMmrEvents,
-    matches: input.analyticsMatches ?? input.matches,
+    matches: analyticsSource,
     todaySummary,
     timezone: input.timezone,
     now,
@@ -360,7 +362,6 @@ function assembleDashboardDto(input: {
   const overviewStreak = computeStreak(windowedMatches);
   const rrHistory = buildRrTimeline(input.mmrEvents, matchesForToday, input.timezone, now);
   const agents = aggregateByAgent(windowedMatches);
-  const analyticsSource = input.analyticsMatches ?? input.matches.slice(0, input.limit);
   const validAnalyticsMatches = selectValidCompetitiveMatches(analyticsSource, mergedMmrEvents);
   const maps =
     validAnalyticsMatches.length > 0
@@ -523,7 +524,9 @@ export async function getPlayerDashboard(input: {
     );
 
     const lastSyncedMs = dbAccount.lastSyncedAt ? dbAccount.lastSyncedAt.getTime() : 0;
-    const isFresh = Date.now() - lastSyncedMs < SYNC_FRESH_TTL_SECONDS * 1000;
+    const isPartialStored = dbAccount.lastSyncStatus === 'partial';
+    const isFresh =
+      !isPartialStored && Date.now() - lastSyncedMs < SYNC_FRESH_TTL_SECONDS * 1000;
     const profile = accountRowToProfile(dbAccount);
 
     const dto = assembleDashboardDto({
@@ -544,7 +547,7 @@ export async function getPlayerDashboard(input: {
       syncStatus: isFresh ? 'fresh' : 'stale',
       lastSyncedAt: dbAccount.lastSyncedAt,
       lastManualSyncAt: dbAccount.lastManualSyncAt,
-      staleReason: null,
+      staleReason: isPartialStored ? PARTIAL_SYNC_STALE_REASON : null,
     });
 
     if (isFresh || !input.allowRevalidate) {
@@ -572,7 +575,9 @@ export async function getPlayerDashboard(input: {
   const memKey = cacheKey(input.name, input.tag);
   const memCached = memoryDashboardCache.get(memKey);
   if (memCached) {
-    const isFresh = Date.now() - memCached.syncedAt.getTime() < SYNC_FRESH_TTL_SECONDS * 1000;
+    const isPartialCached = Boolean(memCached.isPartial);
+    const isFresh =
+      !isPartialCached && Date.now() - memCached.syncedAt.getTime() < SYNC_FRESH_TTL_SECONDS * 1000;
     const dto = assembleDashboardDto({
       account: memCached.account,
       mmr: memCached.mmr,
@@ -585,7 +590,7 @@ export async function getPlayerDashboard(input: {
       syncStatus: isFresh ? 'fresh' : 'stale',
       lastSyncedAt: memCached.syncedAt,
       lastManualSyncAt: memCached.lastManualSyncAt,
-      staleReason: null,
+      staleReason: isPartialCached ? PARTIAL_SYNC_STALE_REASON : null,
     });
 
     if (isFresh || !input.allowRevalidate) {
@@ -662,10 +667,10 @@ export async function getPlayerDashboard(input: {
         timezone: input.timezone,
         limit: input.limit,
         dataSource: 'synced',
-        syncStatus: 'fresh',
+        syncStatus: entry.isPartial ? 'stale' : 'fresh',
         lastSyncedAt: entry.syncedAt,
         lastManualSyncAt: null,
-        staleReason: null,
+        staleReason: entry.isPartial ? PARTIAL_SYNC_STALE_REASON : null,
       }),
     };
   } catch (err) {
@@ -815,6 +820,8 @@ export async function forceSyncPlayerDashboard(input: {
       isPartial: Boolean(synced.isPartial),
     });
 
+    const isPartialSync = Boolean(synced.isPartial);
+
     return {
       status: 'ok',
       dto: assembleDashboardDto({
@@ -832,10 +839,10 @@ export async function forceSyncPlayerDashboard(input: {
         limit: input.limit,
         hasMoreMatches: effectiveMatches.length > input.limit,
         dataSource: 'synced',
-        syncStatus: 'fresh',
+        syncStatus: isPartialSync ? 'stale' : 'fresh',
         lastSyncedAt: syncedAt,
         lastManualSyncAt: syncedAt,
-        staleReason: null,
+        staleReason: isPartialSync ? PARTIAL_SYNC_STALE_REASON : null,
       }),
     };
   } catch (err) {
@@ -990,7 +997,8 @@ function toSafeWeeklyStaleReason(err: unknown): string {
   return 'Falha ao atualizar os dados agora; exibindo dados salvos.';
 }
 
-const PARTIAL_SYNC_STALE_REASON = 'Sincronização parcial: parte dos dados externos falhou.';
+const PARTIAL_SYNC_STALE_REASON =
+  'Sincronização parcial: parte dos dados externos não pôde ser carregada; os dados podem estar incompletos.';
 const DB_READ_FAILED_STALE_REASON =
   'Falha ao ler histórico salvo no banco; dados podem estar incompletos.';
 

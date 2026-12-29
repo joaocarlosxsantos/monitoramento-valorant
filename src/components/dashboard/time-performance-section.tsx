@@ -1,6 +1,6 @@
 'use client';
 
-import { CalendarDays, Clock } from 'lucide-react';
+import { AlertTriangle, CalendarDays, Clock } from 'lucide-react';
 import { KiboBadge, KiboCard } from '@/components/ui/kibo-primitives';
 import { AnimatedProgressBar } from '@/components/ui/motion-primitives';
 import type { TimeBucketStat, TimePerformanceSummary } from '@/domain/types';
@@ -133,8 +133,10 @@ function BucketColumn({
 
 export function TimePerformanceSection({
   timePerformance,
+  analyticsFallback = false,
 }: {
   timePerformance: TimePerformanceSummary;
+  analyticsFallback?: boolean;
 }) {
   const hasHighlights = Boolean(timePerformance.bestPeriod || timePerformance.bestWeekday);
 
@@ -174,6 +176,16 @@ export function TimePerformanceSection({
           </div>
         )}
       </div>
+
+      {analyticsFallback && (
+        <div
+          role="status"
+          className="flex items-center gap-2 border-b border-amber-500/25 bg-amber-500/10 px-4 py-2 text-xs text-amber-200 sm:px-5"
+        >
+          <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-400" aria-hidden="true" />
+          <span>Histórico completo indisponível agora; exibindo apenas as partidas da tela.</span>
+        </div>
+      )}
 
       {timePerformance.analyzedMatchesCount === 0 ? (
         <div className="space-y-1 p-8 text-center">

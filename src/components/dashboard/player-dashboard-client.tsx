@@ -229,7 +229,7 @@ export function PlayerDashboardClient({
       setSyncMessage(
         dto.meta.dataSource === 'cache-fallback'
           ? (dto.meta.staleReason ?? 'Não foi possível atualizar agora. Mantendo os últimos dados salvos.')
-          : 'Dados atualizados com sucesso.',
+          : (dto.meta.staleReason ?? 'Dados atualizados com sucesso.'),
       );
     } catch {
       setSyncMessage('Erro de rede ao sincronizar. Mantendo dados atuais.');
@@ -478,12 +478,18 @@ export function PlayerDashboardClient({
 
       {/* Performance by Time of Day & Weekday */}
       <StaggerItem>
-        <TimePerformanceSection timePerformance={data.timePerformance} />
+        <TimePerformanceSection
+          timePerformance={data.timePerformance}
+          analyticsFallback={data.meta.analyticsFallback}
+        />
       </StaggerItem>
 
       {/* Round-level Stats: KAST, First Bloods, Clutches & Top Weapons */}
       <StaggerItem>
-        <RoundStatsSection roundStats={data.roundStats} />
+        <RoundStatsSection
+          roundStats={data.roundStats}
+          analyticsFallback={data.meta.analyticsFallback}
+        />
       </StaggerItem>
 
       {/* Tracker.gg Tabs: Matches / Agents / Maps */}
@@ -508,7 +514,7 @@ export function PlayerDashboardClient({
                 >
                   <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-400" aria-hidden="true" />
                   <span>
-                    Histórico completo indisponível agora; mapas e recordes exibem apenas as partidas da tela.
+                    Histórico completo indisponível agora; horários, rounds, mapas e recordes exibem apenas as partidas da tela.
                   </span>
                 </div>
               )}
