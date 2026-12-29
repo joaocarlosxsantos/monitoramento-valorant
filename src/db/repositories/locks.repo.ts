@@ -45,6 +45,25 @@ export async function releaseDbSyncLock(lockKey: string, ownerToken: string): Pr
     .where(and(eq(syncLocks.lockKey, lockKey), eq(syncLocks.ownerToken, ownerToken)));
 }
 
+const HENRIK_QUOTA_ADVISORY_LOCK_KEY = 74839201;
+
+export interface ConsumeDbHenrikQuotaInput {
+  globalCurrentKey: string;
+  globalActiveKeys: string[];
+  globalMax: number;
+  ipCurrentKey: string | null;
+  ipActiveKeys: string[];
+  perIpMax: number;
+  windowStart: Date;
+  expiresAt: Date;
+  nowMs: number;
+  windowSpanMs: number;
+}
+
+export type ConsumeDbHenrikQuotaResult =
+  | { allowed: true }
+  | { allowed: false; scope: 'ip' | 'global'; retryAfterSec: number };
+
 export async function consumeDbRateLimit(
   bucketKey: string,
   windowStart: Date,
@@ -53,7 +72,7 @@ export async function consumeDbRateLimit(
   const db = getDb();
   if (!db) return null;
 
-  const rows = await db
+  const upsertQuery = db
     .insert(rateLimitBuckets)
     .values({
       bucketKey,
@@ -69,13 +88,187 @@ export async function consumeDbRateLimit(
     })
     .returning({ requestCount: rateLimitBuckets.requestCount });
 
-  // Probabilistic cleanup (2%) of expired buckets
+  // Probabilistic cleanup (2%) batched in the same HTTP round-trip
   if (Math.random() < 0.02) {
     const cutoff = new Date(Date.now() - 60 * 60 * 1000);
-    await db.delete(rateLimitBuckets).where(lt(rateLimitBuckets.expiresAt, cutoff)).catch(() => {});
+    const [rows] = await db.batch([
+      upsertQuery,
+      db.delete(rateLimitBuckets).where(lt(rateLimitBuckets.expiresAt, cutoff)),
+    ]);
+    return rows[0]?.requestCount ?? 1;
   }
 
+  const rows = await upsertQuery;
   return rows[0]?.requestCount ?? 1;
+}
+
+/**
+ * Atomically checks and conditionally increments sliding-window quota buckets
+ * (per-IP + global) in a single Neon HTTP round-trip (`db.batch` transaction).
+ * Refused calls never increment any counter.
+ */
+export async function consumeDbHenrikQuota(
+  input: ConsumeDbHenrikQuotaInput,
+): Promise<ConsumeDbHenrikQuotaResult | null> {
+  const db = getDb();
+  if (!db) return null;
+
+  const windowStartIso = input.windowStart.toISOString();
+  const expiresAtIso = input.expiresAt.toISOString();
+  const globalKeyList = sql.join(
+    input.globalActiveKeys.map((k) => sql`${k}`),
+    sql`, `,
+  );
+
+  // Transaction-scoped advisory lock serializes concurrent serverless instances;
+  // running it as statement 1 inside db.batch guarantees statement 2 acquires a
+  // fresh READ COMMITTED snapshot after the prior transaction commits.
+  const lockQuery = db.execute(
+    sql`SELECT pg_advisory_xact_lock(CAST(${HENRIK_QUOTA_ADVISORY_LOCK_KEY} AS bigint))`,
+  );
+
+  const hasIp = Boolean(input.ipCurrentKey && input.ipActiveKeys.length > 0);
+  const quotaQuery = hasIp
+    ? (() => {
+        const ipKeyList = sql.join(
+          input.ipActiveKeys.map((k) => sql`${k}`),
+          sql`, `,
+        );
+        return db.execute(sql`
+          WITH
+            ip_stats AS (
+              SELECT
+                COALESCE(SUM(request_count), 0)::int AS total,
+                MIN(window_start) AS oldest_start
+              FROM rate_limit_buckets
+              WHERE bucket_key IN (${ipKeyList})
+                AND request_count > 0
+            ),
+            global_stats AS (
+              SELECT
+                COALESCE(SUM(request_count), 0)::int AS total,
+                MIN(window_start) AS oldest_start
+              FROM rate_limit_buckets
+              WHERE bucket_key IN (${globalKeyList})
+                AND request_count > 0
+            ),
+            decision AS (
+              SELECT
+                CASE
+                  WHEN (SELECT total FROM ip_stats) >= CAST(${input.perIpMax} AS integer) THEN 'ip'
+                  WHEN (SELECT total FROM global_stats) >= CAST(${input.globalMax} AS integer) THEN 'global'
+                  ELSE 'ok'
+                END AS scope,
+                (SELECT oldest_start FROM ip_stats) AS ip_oldest_start,
+                (SELECT oldest_start FROM global_stats) AS global_oldest_start
+            ),
+            upsert_buckets AS (
+              INSERT INTO rate_limit_buckets (bucket_key, window_start, request_count, expires_at)
+              SELECT
+                v.bucket_key,
+                CAST(${windowStartIso} AS timestamptz),
+                1,
+                CAST(${expiresAtIso} AS timestamptz)
+              FROM (VALUES (CAST(${input.ipCurrentKey!} AS text)), (CAST(${input.globalCurrentKey} AS text))) AS v(bucket_key)
+              WHERE (SELECT scope FROM decision) = 'ok'
+              ON CONFLICT (bucket_key)
+              DO UPDATE SET request_count = rate_limit_buckets.request_count + 1
+              RETURNING bucket_key
+            )
+          SELECT
+            decision.scope AS scope,
+            (SELECT COUNT(*)::int FROM upsert_buckets) AS updated_count,
+            CASE
+              WHEN decision.scope = 'ip' THEN decision.ip_oldest_start
+              WHEN decision.scope = 'global' THEN decision.global_oldest_start
+              ELSE NULL
+            END AS oldest_start
+          FROM decision
+        `);
+      })()
+    : db.execute(sql`
+        WITH
+          global_stats AS (
+            SELECT
+              COALESCE(SUM(request_count), 0)::int AS total,
+              MIN(window_start) AS oldest_start
+            FROM rate_limit_buckets
+            WHERE bucket_key IN (${globalKeyList})
+              AND request_count > 0
+          ),
+          decision AS (
+            SELECT
+              CASE
+                WHEN (SELECT total FROM global_stats) >= CAST(${input.globalMax} AS integer) THEN 'global'
+                ELSE 'ok'
+              END AS scope,
+              (SELECT oldest_start FROM global_stats) AS global_oldest_start
+          ),
+          upsert_buckets AS (
+            INSERT INTO rate_limit_buckets (bucket_key, window_start, request_count, expires_at)
+            SELECT
+              v.bucket_key,
+              CAST(${windowStartIso} AS timestamptz),
+              1,
+              CAST(${expiresAtIso} AS timestamptz)
+            FROM (VALUES (CAST(${input.globalCurrentKey} AS text))) AS v(bucket_key)
+            WHERE (SELECT scope FROM decision) = 'ok'
+            ON CONFLICT (bucket_key)
+            DO UPDATE SET request_count = rate_limit_buckets.request_count + 1
+            RETURNING bucket_key
+          )
+        SELECT
+          decision.scope AS scope,
+          (SELECT COUNT(*)::int FROM upsert_buckets) AS updated_count,
+          CASE
+            WHEN decision.scope = 'global' THEN decision.global_oldest_start
+            ELSE NULL
+          END AS oldest_start
+        FROM decision
+      `);
+
+  const batchResult =
+    Math.random() < 0.02
+      ? await db.batch([
+          lockQuery,
+          quotaQuery,
+          db
+            .delete(rateLimitBuckets)
+            .where(lt(rateLimitBuckets.expiresAt, new Date(input.nowMs - 60 * 60 * 1000))),
+        ])
+      : await db.batch([lockQuery, quotaQuery]);
+
+  const rawRows = (
+    batchResult[1] as { rows?: Array<{ scope?: string; oldest_start?: string | Date | null }> }
+  )?.rows;
+  const row = rawRows?.[0];
+  if (!row || (row.scope !== 'ok' && row.scope !== 'ip' && row.scope !== 'global')) {
+    throw new Error('Unexpected empty result from consumeDbHenrikQuota');
+  }
+
+  if (row.scope === 'ok') {
+    return { allowed: true };
+  }
+
+  const parsedOldestMs =
+    row.oldest_start instanceof Date
+      ? row.oldest_start.getTime()
+      : typeof row.oldest_start === 'string'
+        ? Date.parse(row.oldest_start)
+        : Number.NaN;
+  const oldestStartMs = Number.isFinite(parsedOldestMs)
+    ? parsedOldestMs
+    : input.windowStart.getTime();
+  const retryAfterSec = Math.max(
+    1,
+    Math.ceil((oldestStartMs + input.windowSpanMs - input.nowMs) / 1000),
+  );
+
+  return {
+    allowed: false,
+    scope: row.scope,
+    retryAfterSec,
+  };
 }
 
 export async function getDbProviderHealth(providerName: string): Promise<ProviderHealthRow | null> {
