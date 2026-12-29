@@ -19,6 +19,7 @@ import {
   buildMatchHistoryItems,
   buildRrTimeline,
 } from '@/domain/aggregations';
+import { buildBestAgentByMap, buildPersonalRecords } from '@/domain/map-agent-records';
 import { computeCombatMetrics, computeStreak, isRemakeMatch } from '@/domain/metrics';
 import { aggregatePartyStats } from '@/domain/party-stats';
 import { buildRankSummary } from '@/domain/ranks';
@@ -311,17 +312,24 @@ function assembleDashboardDto(input: {
   const rrHistory = buildRrTimeline(input.mmrEvents, matchesForToday, input.timezone, now);
   const agents = aggregateByAgent(windowedMatches);
   const maps = aggregateByMap(windowedMatches);
+  const analyticsSource = input.analyticsMatches ?? input.matches;
+  const bestAgentByMap = buildBestAgentByMap(analyticsSource, mergedMmrEvents);
+  const personalRecords = buildPersonalRecords(
+    analyticsSource,
+    input.timezone,
+    mergedMmrEvents,
+  );
   const partyStats = aggregatePartyStats({
     matches: input.partyMatches ?? input.matches,
     mmrEvents: mergedMmrEvents,
   });
   const timePerformance = buildTimePerformanceSummary(
-    input.analyticsMatches ?? input.matches,
+    analyticsSource,
     input.timezone,
     mergedMmrEvents,
   );
   const roundStats = buildRoundStatsSummary(
-    input.analyticsMatches ?? input.matches,
+    analyticsSource,
     mergedMmrEvents,
   );
   const recentMatches = buildMatchHistoryItems(windowedMatches, mergedMmrEvents, input.timezone, now);
@@ -354,6 +362,8 @@ function assembleDashboardDto(input: {
     rrHistory,
     agents,
     maps,
+    bestAgentByMap,
+    personalRecords,
     partyStats,
     timePerformance,
     roundStats,
