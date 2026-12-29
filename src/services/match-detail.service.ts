@@ -5,23 +5,28 @@ import { AppError } from '@/lib/errors';
 import { extractSafeDbErrorMeta, logEvent } from '@/lib/logger';
 import { selectValorantProvider } from '@/providers/factory';
 import { ProviderError } from '@/providers/types';
-import {
-  getCircuitStatus,
-  recordProviderFailure,
-  recordProviderSuccess,
-} from './circuit-breaker.service';
+import { getCircuitStatus } from './circuit-breaker.service';
 import { mapProviderErrorToAppError } from './player-sync.service';
 
 const MAX_CACHE_ENTRIES = 500;
-const UNAVAILABLE_CACHE_TTL_MS = 10 * 60 * 1000;
+export const SHORT_CACHE_TTL_MS = 5 * 60 * 1000;
 
 interface CachedMatchDetail {
   detail: MatchDetail;
-  expiresAtMs: number | null; // null = permanent (completed match does not change)
+  expiresAtMs: number | null; // null = permanent (complete match does not change)
 }
 
 const matchDetailCache = new Map<string, CachedMatchDetail>();
 const inFlightRequests = new Map<string, Promise<MatchDetail>>();
+
+export function isCompleteMatchDetail(detail: MatchDetail): boolean {
+  return (
+    detail.available &&
+    !detail.isIncomplete &&
+    detail.players.length > 0 &&
+    detail.rounds.length > 0
+  );
+}
 
 function getCachedMatchDetail(matchId: string): MatchDetail | null {
   const entry = matchDetailCache.get(matchId);
@@ -42,7 +47,7 @@ function setCachedMatchDetail(matchId: string, detail: MatchDetail): void {
   }
   matchDetailCache.set(matchId, {
     detail,
-    expiresAtMs: detail.available ? null : Date.now() + UNAVAILABLE_CACHE_TTL_MS,
+    expiresAtMs: isCompleteMatchDetail(detail) ? null : Date.now() + SHORT_CACHE_TTL_MS,
   });
 }
 
@@ -58,13 +63,6 @@ function buildUnavailableDetail(matchId: string, region: Region, mapName: string
     players: [],
     rounds: [],
   };
-}
-
-function isTransientProviderError(err: unknown): err is ProviderError {
-  return (
-    err instanceof ProviderError &&
-    (err.code === 'RATE_LIMITED' || err.code === 'UPSTREAM_UNAVAILABLE' || err.code === 'TIMEOUT')
-  );
 }
 
 export async function getMatchDetail(input: {
@@ -127,12 +125,10 @@ export async function getMatchDetail(input: {
         region: knownMatch.region ?? input.region,
         matchId: knownMatch.matchId,
       });
-      await recordProviderSuccess(provider.name);
       setCachedMatchDetail(matchId, detail);
       return detail;
     } catch (err) {
       if (err instanceof ProviderError && err.code === 'NOT_FOUND') {
-        await recordProviderSuccess(provider.name);
         const unavailable = buildUnavailableDetail(
           knownMatch.matchId,
           knownMatch.region ?? input.region,
@@ -142,10 +138,7 @@ export async function getMatchDetail(input: {
         return unavailable;
       }
 
-      if (isTransientProviderError(err)) {
-        await recordProviderFailure(provider.name, err.statusCode ?? 503, err.retryAfterSec);
-      }
-
+      // Match-detail failures must NOT open the shared circuit breaker used by profile sync.
       throw mapProviderErrorToAppError(err);
     }
   })();

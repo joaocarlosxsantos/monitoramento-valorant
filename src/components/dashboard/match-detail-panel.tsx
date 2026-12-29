@@ -268,7 +268,89 @@ function TeamScoreboard({
         )}
       </div>
 
-      <table className="w-full border-collapse text-left text-xs">
+      {/* Mobile compact layout: all columns visible without horizontal scroll */}
+      <div className="divide-y divide-white/[0.05] md:hidden">
+        {players.map((p) => {
+          const owner = isProfileOwner(p, ownerPuuid, ownerName, ownerTag);
+          const hasValidRiotId = p.name.length > 0 && p.tag.length > 0;
+          const profileHref = hasValidRiotId
+            ? `/player/${encodeURIComponent(region)}/${encodeURIComponent(p.name)}/${encodeURIComponent(p.tag)}`
+            : null;
+
+          return (
+            <div
+              key={p.puuid}
+              className={cn(
+                'space-y-2 px-3 py-2.5 text-xs',
+                owner ? 'bg-cyan-500/10' : '',
+              )}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex min-w-0 items-center gap-1.5">
+                  {owner ? (
+                    <>
+                      <span className="truncate font-semibold text-white">
+                        {hasValidRiotId ? `${p.name}#${p.tag}` : p.name || 'Jogador'}
+                      </span>
+                      <KiboBadge variant="cyan" className="shrink-0 px-1.5 py-0 text-[10px]">
+                        Você
+                      </KiboBadge>
+                    </>
+                  ) : profileHref ? (
+                    <Link
+                      href={profileHref}
+                      onClick={(e) => e.stopPropagation()}
+                      className="group inline-flex min-w-0 items-center gap-1 font-medium text-slate-200 hover:text-white hover:underline"
+                    >
+                      <span className="truncate">
+                        {p.name}
+                        <span className="text-slate-400">#{p.tag}</span>
+                      </span>
+                      <ArrowUpRight
+                        className="h-3 w-3 shrink-0 text-slate-500 transition-colors group-hover:text-cyan-300"
+                        aria-hidden="true"
+                      />
+                    </Link>
+                  ) : (
+                    <span className="truncate text-slate-400">
+                      {p.name || 'Jogador desconhecido'}
+                    </span>
+                  )}
+                </div>
+                <span className="shrink-0 text-[11px] font-medium text-slate-400">
+                  {p.agentName}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-4 gap-1.5 rounded-md bg-[#0B0F17]/70 px-2 py-1.5 font-mono tabular-nums">
+                <div>
+                  <div className="text-[9px] uppercase tracking-wider text-slate-500">K/D/A</div>
+                  <div className="text-[11px] text-slate-200">
+                    {p.kills}/{p.deaths}/{p.assists}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[9px] uppercase tracking-wider text-slate-500">ACS</div>
+                  <div className="text-[11px] font-semibold text-slate-100">
+                    {formatDecimal(p.acs, 0)}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[9px] uppercase tracking-wider text-slate-500">HS%</div>
+                  <div className="text-[11px] text-slate-200">{formatPercent(p.hsPct)}</div>
+                </div>
+                <div>
+                  <div className="text-[9px] uppercase tracking-wider text-slate-500">ADR</div>
+                  <div className="text-[11px] text-slate-200">{formatDecimal(p.adr, 0)}</div>
+                </div>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Desktop scoreboard table */}
+      <table className="hidden w-full border-collapse text-left text-xs md:table">
         <thead>
           <tr className="border-b border-white/[0.05] text-[10px] font-semibold uppercase tracking-wider text-slate-400">
             <th className="py-2 pr-2 pl-3.5">Jogador</th>
@@ -352,6 +434,9 @@ function TeamScoreboard({
   );
 }
 
+const PANEL_CONTAINER_CLASS =
+  'sticky left-0 box-border w-[calc(100vw-2rem-6px)] max-w-full border-t border-white/[0.06] bg-[#0B0F17]/90 px-3.5 py-4 sm:w-[calc(100vw-3rem-6px)] sm:px-5 md:w-full';
+
 export function MatchDetailPanel({
   state,
   ownerPuuid,
@@ -367,7 +452,7 @@ export function MatchDetailPanel({
 }) {
   if (state.status === 'loading') {
     return (
-      <div className="space-y-3 border-t border-white/[0.06] bg-[#0B0F17]/90 px-4 py-4 sm:px-5">
+      <div className={cn(PANEL_CONTAINER_CLASS, 'space-y-3')}>
         <div className="flex items-center gap-2 text-xs text-slate-400" role="status">
           <span>Carregando detalhes da partida...</span>
         </div>
@@ -383,13 +468,16 @@ export function MatchDetailPanel({
   if (state.status === 'error') {
     return (
       <div
-        className="flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.06] bg-[#0B0F17]/90 px-4 py-4 sm:px-5"
+        className={cn(
+          PANEL_CONTAINER_CLASS,
+          'flex flex-col items-start gap-3 sm:flex-row sm:items-center sm:justify-between',
+        )}
         role="alert"
       >
-        <div className="flex items-start gap-2.5">
+        <div className="flex min-w-0 items-start gap-2.5">
           <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[#FF7B86]" aria-hidden="true" />
-          <div className="space-y-0.5">
-            <p className="text-xs font-medium text-slate-200">{state.message}</p>
+          <div className="min-w-0 space-y-0.5">
+            <p className="break-words text-xs font-medium text-slate-200">{state.message}</p>
             {state.retryAfterSec !== undefined && state.retryAfterSec > 0 && (
               <p className="font-mono text-[11px] text-amber-300">
                 Tempo estimado de espera: {state.retryAfterSec}s
@@ -403,7 +491,7 @@ export function MatchDetailPanel({
             e.stopPropagation();
             onRetry();
           }}
-          className="inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-lg border border-white/15 bg-white/[0.05] px-3.5 py-2 text-xs font-semibold text-slate-100 transition-colors hover:bg-white/[0.1]"
+          className="inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-white/15 bg-white/[0.05] px-3.5 py-2 text-xs font-semibold text-slate-100 transition-colors hover:bg-white/[0.1]"
         >
           <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
           Tentar de novo
@@ -416,7 +504,7 @@ export function MatchDetailPanel({
 
   if (!detail.available || detail.players.length === 0) {
     return (
-      <div className="border-t border-white/[0.06] bg-[#0B0F17]/90 px-4 py-5 text-center sm:px-5">
+      <div className={cn(PANEL_CONTAINER_CLASS, 'py-5 text-center')}>
         <p className="text-sm font-semibold text-slate-200">Detalhe indisponível</p>
         <p className="mt-1 text-xs text-slate-400">
           Esta partida é antiga ou não possui dados completos disponíveis na API.
@@ -442,7 +530,7 @@ export function MatchDetailPanel({
     !blueTeam!.won;
 
   return (
-    <div className="space-y-4 border-t border-white/[0.06] bg-[#0B0F17]/90 px-4 py-4 sm:px-5">
+    <div className={cn(PANEL_CONTAINER_CLASS, 'space-y-4')}>
       {detail.isIncomplete && (
         <div className="flex items-center gap-2">
           <KiboBadge variant="amber" className="px-2 py-0.5 text-[11px]">

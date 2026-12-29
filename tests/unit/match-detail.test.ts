@@ -165,6 +165,49 @@ describe('mapHenrikMatchDetail', () => {
     expect(normalizeRoundOutcome(null)).toBe('unknown');
     expect(normalizeRoundOutcome('Something unexpected')).toBe('unknown');
   });
+
+  it('numera rounds de 1..N tanto para rounds[].id 0-based, 1-based ou ausente', () => {
+    const zeroBased = mapHenrikMatchDetail(
+      HenrikMatchV4ResponseSchema.parse(
+        makeRawMatchPayload({
+          rounds: [
+            { id: 0, winning_team: 'Red', result: 'Eliminated' },
+            { id: 1, winning_team: 'Blue', result: 'Bomb defused' },
+            { id: 2, winning_team: 'Red', result: 'Bomb detonated' },
+          ],
+        }),
+      ),
+      'br',
+    );
+    expect(zeroBased.rounds.map((r) => r.roundNumber)).toEqual([1, 2, 3]);
+
+    const oneBased = mapHenrikMatchDetail(
+      HenrikMatchV4ResponseSchema.parse(
+        makeRawMatchPayload({
+          rounds: [
+            { id: 1, winning_team: 'Red', result: 'Eliminated' },
+            { id: 2, winning_team: 'Blue', result: 'Bomb defused' },
+            { id: 3, winning_team: 'Red', result: 'Bomb detonated' },
+          ],
+        }),
+      ),
+      'br',
+    );
+    expect(oneBased.rounds.map((r) => r.roundNumber)).toEqual([1, 2, 3]);
+
+    const missingIds = mapHenrikMatchDetail(
+      HenrikMatchV4ResponseSchema.parse(
+        makeRawMatchPayload({
+          rounds: [
+            { winning_team: 'Red', result: 'Eliminated' },
+            { winning_team: 'Blue', result: 'Round timer expired' },
+          ],
+        }),
+      ),
+      'br',
+    );
+    expect(missingIds.rounds.map((r) => r.roundNumber)).toEqual([1, 2]);
+  });
 });
 
 describe('GET /api/match/[region]/[matchId]', () => {
@@ -320,5 +363,106 @@ describe('GET /api/match/[region]/[matchId]', () => {
     expect(res429.headers.get('cache-control')).toBe('no-store');
     const body429 = await res429.json();
     expect(body429.error.code).toBe('RATE_LIMITED');
+  });
+
+  it('falha no detalhe (429, 503, timeout) nao abre o circuito compartilhado, mas respeita circuito ja aberto', async () => {
+    const { ProviderError } = await import('@/providers/types');
+    const { getCircuitStatus, recordProviderFailure } = await import(
+      '@/services/circuit-breaker.service'
+    );
+
+    findMatchByIdMock.mockResolvedValue({
+      matchId: THIRD_MATCH_ID,
+      region: 'br',
+      mapName: 'Haven',
+    });
+
+    getMatchDetailMock.mockRejectedValueOnce(
+      new ProviderError('RATE_LIMITED', 'Rate limited', { statusCode: 429, retryAfterSec: 60 }),
+    );
+    expect((await callRoute('br', THIRD_MATCH_ID, '10.0.0.21')).status).toBe(429);
+    expect((await getCircuitStatus('henrikdev')).isOpen).toBe(false);
+
+    getMatchDetailMock.mockRejectedValueOnce(
+      new ProviderError('UPSTREAM_UNAVAILABLE', '503', { statusCode: 503 }),
+    );
+    expect((await callRoute('br', THIRD_MATCH_ID, '10.0.0.22')).status).toBe(503);
+
+    getMatchDetailMock.mockRejectedValueOnce(new ProviderError('TIMEOUT', 'Timeout'));
+    expect((await callRoute('br', THIRD_MATCH_ID, '10.0.0.23')).status).toBe(503);
+    expect((await getCircuitStatus('henrikdev')).isOpen).toBe(false);
+
+    // Agora abre o circuito compartilhado externamente (como o sync de perfil faria)
+    await recordProviderFailure('henrikdev', 429, 45);
+    expect((await getCircuitStatus('henrikdev')).isOpen).toBe(true);
+
+    getMatchDetailMock.mockClear();
+    const blockedRes = await callRoute('br', THIRD_MATCH_ID, '10.0.0.24');
+    expect(blockedRes.status).toBe(429);
+    expect(blockedRes.headers.get('retry-after')).toBeTruthy();
+    expect(getMatchDetailMock).not.toHaveBeenCalled();
+  });
+
+  it('aplica TTL curto (CDN e memoria) para detalhe incompleto ou vazio e cache longo para completo', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-29T12:00:00.000Z'));
+
+    try {
+      const incompleteDetail = mapHenrikMatchDetail(
+        HenrikMatchV4ResponseSchema.parse(
+          makeRawMatchPayload({
+            match_id: SECOND_MATCH_ID,
+            players: [makeRawPlayer(1, 'Red'), makeRawPlayer(1, 'Blue')],
+          }),
+        ),
+        'br',
+      );
+      const emptyDetail = mapHenrikMatchDetail(
+        HenrikMatchV4ResponseSchema.parse(makeRawMatchPayload({ players: [] })),
+        'br',
+      );
+
+      // 1. Detalhe incompleto -> Cache-Control curto (300s, nunca 86400s) e expira da memória após 5 min
+      findMatchByIdMock.mockResolvedValue({
+        matchId: SECOND_MATCH_ID,
+        region: 'br',
+        mapName: 'Bind',
+      });
+      getMatchDetailMock.mockResolvedValue(incompleteDetail);
+
+      const resInc1 = await callRoute('br', SECOND_MATCH_ID, '10.0.0.31');
+      expect(resInc1.status).toBe(200);
+      expect(resInc1.headers.get('cache-control')).toBe('public, max-age=300, s-maxage=300');
+      expect(resInc1.headers.get('cache-control')).not.toContain('86400');
+
+      // Dentro do TTL (2 min): usa cache
+      vi.advanceTimersByTime(2 * 60 * 1000);
+      await callRoute('br', SECOND_MATCH_ID, '10.0.0.31');
+      expect(getMatchDetailMock).toHaveBeenCalledTimes(1);
+
+      // Após 5 min: expira e consulta o provider novamente
+      vi.advanceTimersByTime(4 * 60 * 1000);
+      await callRoute('br', SECOND_MATCH_ID, '10.0.0.31');
+      expect(getMatchDetailMock).toHaveBeenCalledTimes(2);
+
+      // 2. Detalhe vazio (available=false) -> Cache-Control curto e expira após 5 min
+      findMatchByIdMock.mockResolvedValue({
+        matchId: THIRD_MATCH_ID,
+        region: 'br',
+        mapName: 'Haven',
+      });
+      getMatchDetailMock.mockClear();
+      getMatchDetailMock.mockResolvedValue(emptyDetail);
+
+      const resEmpty1 = await callRoute('br', THIRD_MATCH_ID, '10.0.0.32');
+      expect(resEmpty1.status).toBe(200);
+      expect(resEmpty1.headers.get('cache-control')).toBe('public, max-age=300, s-maxage=300');
+
+      vi.advanceTimersByTime(6 * 60 * 1000);
+      await callRoute('br', THIRD_MATCH_ID, '10.0.0.32');
+      expect(getMatchDetailMock).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

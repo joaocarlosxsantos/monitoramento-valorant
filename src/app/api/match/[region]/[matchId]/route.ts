@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { MatchDetailPathParamsSchema } from '@/domain/validators';
 import { AppError, toApiErrorResponse } from '@/lib/errors';
-import { getMatchDetail } from '@/services/match-detail.service';
+import { getMatchDetail, isCompleteMatchDetail } from '@/services/match-detail.service';
 import { enforceRateLimit, extractClientIp } from '@/services/rate-limit.service';
 
 export const dynamic = 'force-dynamic';
@@ -47,9 +47,9 @@ export async function GET(
     return NextResponse.json(detail, {
       status: 200,
       headers: {
-        'Cache-Control': detail.available
+        'Cache-Control': isCompleteMatchDetail(detail)
           ? 'public, max-age=3600, s-maxage=86400, stale-while-revalidate=604800'
-          : 'public, max-age=300',
+          : 'public, max-age=300, s-maxage=300',
       },
     });
   } catch (err) {

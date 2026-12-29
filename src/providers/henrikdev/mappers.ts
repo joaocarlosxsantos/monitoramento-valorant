@@ -339,18 +339,20 @@ export function mapHenrikMatchDetail(
   });
 
   const rounds: MatchDetailRound[] = match.rounds
-    .map((r, idx) => {
-      const roundId =
-        typeof r.id === 'number' && Number.isInteger(r.id) && r.id >= 0 ? r.id : idx;
-      const rawResult = (r.result ?? r.end_type ?? r.round_result ?? null)?.trim() || null;
-      return {
-        roundNumber: roundId + 1,
-        winningTeam: normalizeTeamId(r.winning_team),
-        outcome: normalizeRoundOutcome(rawResult),
-        rawResult,
-      };
-    })
-    .sort((a, b) => a.roundNumber - b.roundNumber);
+    .map((r, idx) => ({
+      sortKey:
+        typeof r.id === 'number' && Number.isInteger(r.id) && r.id >= 0 ? r.id : idx,
+      idx,
+      winningTeam: normalizeTeamId(r.winning_team),
+      rawResult: (r.result ?? r.end_type ?? r.round_result ?? null)?.trim() || null,
+    }))
+    .sort((a, b) => (a.sortKey !== b.sortKey ? a.sortKey - b.sortKey : a.idx - b.idx))
+    .map((r, idx) => ({
+      roundNumber: idx + 1,
+      winningTeam: r.winningTeam,
+      outcome: normalizeRoundOutcome(r.rawResult),
+      rawResult: r.rawResult,
+    }));
 
   const available = players.length > 0;
   const isIncomplete =
