@@ -350,6 +350,7 @@ describe('MCP protocol & route handler', () => {
       getCompetitiveMatchesForAnalytics: vi.fn().mockResolvedValue([]),
     }));
     vi.doMock('@/db/repositories/mmr.repo', () => ({
+      getMmrEventsByMatchIds: vi.fn().mockResolvedValue([]),
       getMmrEventsSince: vi.fn().mockResolvedValue([freshEvent]),
       upsertMmrEvents: vi.fn().mockResolvedValue(undefined),
       getRecentMmrEvents: vi.fn().mockResolvedValue([]),
@@ -440,6 +441,7 @@ describe('MCP protocol & route handler', () => {
       getCompetitiveMatchesForAnalytics: vi.fn().mockResolvedValue([]),
     }));
     vi.doMock('@/db/repositories/mmr.repo', () => ({
+      getMmrEventsByMatchIds: vi.fn().mockResolvedValue([]),
       getMmrEventsSince: vi.fn().mockResolvedValue([storedEvent]),
       upsertMmrEvents: vi.fn().mockResolvedValue(undefined),
       getRecentMmrEvents: vi.fn().mockResolvedValue([]),
@@ -669,6 +671,7 @@ describe('MCP protocol & route handler', () => {
       getCompetitiveMatchesForAnalytics: vi.fn().mockResolvedValue([]),
     }));
     vi.doMock('@/db/repositories/mmr.repo', () => ({
+      getMmrEventsByMatchIds: vi.fn().mockResolvedValue([]),
       getMmrEventsSince: vi.fn().mockResolvedValue([storedEvent]),
       upsertMmrEvents: vi.fn(),
       getRecentMmrEvents: vi.fn().mockResolvedValue([]),
@@ -750,6 +753,7 @@ describe('MCP protocol & route handler', () => {
       getCompetitiveMatchesForAnalytics: vi.fn().mockResolvedValue([]),
     }));
     vi.doMock('@/db/repositories/mmr.repo', () => ({
+      getMmrEventsByMatchIds: vi.fn().mockResolvedValue([]),
       getMmrEventsSince: vi.fn().mockResolvedValue([]),
       upsertMmrEvents: vi.fn().mockResolvedValue(undefined),
       getRecentMmrEvents: vi.fn().mockResolvedValue([]),
@@ -841,6 +845,7 @@ describe('MCP protocol & route handler', () => {
       getCompetitiveMatchesForAnalytics: vi.fn().mockResolvedValue([]),
     }));
     vi.doMock('@/db/repositories/mmr.repo', () => ({
+      getMmrEventsByMatchIds: vi.fn().mockResolvedValue([]),
       getMmrEventsSince: vi.fn().mockResolvedValue([]),
       upsertMmrEvents: vi.fn().mockResolvedValue(undefined),
       getRecentMmrEvents: vi.fn().mockResolvedValue([]),
@@ -963,6 +968,7 @@ describe('MCP protocol & route handler', () => {
       getCompetitiveMatchesForAnalytics: vi.fn().mockResolvedValue([]),
     }));
     vi.doMock('@/db/repositories/mmr.repo', () => ({
+      getMmrEventsByMatchIds: vi.fn().mockResolvedValue([]),
       getMmrEventsSince: vi.fn().mockRejectedValue(new Error('db mmr timeout')),
       upsertMmrEvents: vi.fn(),
       getRecentMmrEvents: vi.fn().mockResolvedValue([]),
@@ -1101,6 +1107,7 @@ describe('MCP backfill de lacuna entre sincronizações (fim de semana > 20 part
       getCompetitiveMatchesForAnalytics: vi.fn().mockResolvedValue([]),
     }));
     vi.doMock('@/db/repositories/mmr.repo', () => ({
+      getMmrEventsByMatchIds: vi.fn().mockResolvedValue([]),
       getMmrEventsSince: vi.fn().mockResolvedValue([]),
       upsertMmrEvents: vi.fn().mockResolvedValue(undefined),
       getRecentMmrEvents: vi.fn().mockResolvedValue([]),
@@ -1214,6 +1221,7 @@ describe('MCP backfill de lacuna entre sincronizações (fim de semana > 20 part
       getCompetitiveMatchesForAnalytics: vi.fn().mockResolvedValue([]),
     }));
     vi.doMock('@/db/repositories/mmr.repo', () => ({
+      getMmrEventsByMatchIds: vi.fn().mockResolvedValue([]),
       getMmrEventsSince: vi.fn().mockResolvedValue([]),
       upsertMmrEvents: vi.fn().mockResolvedValue(undefined),
       getRecentMmrEvents: vi.fn().mockResolvedValue([]),
@@ -1343,6 +1351,7 @@ describe('MCP backfill de lacuna entre sincronizações (fim de semana > 20 part
       getCompetitiveMatchesForAnalytics: vi.fn().mockResolvedValue([]),
     }));
     vi.doMock('@/db/repositories/mmr.repo', () => ({
+      getMmrEventsByMatchIds: vi.fn().mockResolvedValue([]),
       getMmrEventsSince: vi.fn().mockResolvedValue([]),
       upsertMmrEvents: vi.fn().mockResolvedValue(undefined),
       getRecentMmrEvents: vi.fn().mockResolvedValue([]),
@@ -1442,6 +1451,7 @@ describe('MCP backfill de lacuna entre sincronizações (fim de semana > 20 part
       getCompetitiveMatchesForAnalytics: vi.fn().mockResolvedValue([]),
     }));
     vi.doMock('@/db/repositories/mmr.repo', () => ({
+      getMmrEventsByMatchIds: vi.fn().mockResolvedValue([]),
       getMmrEventsSince: vi.fn().mockResolvedValue([]),
       upsertMmrEvents: vi.fn().mockResolvedValue(undefined),
       getRecentMmrEvents: vi.fn().mockResolvedValue([]),

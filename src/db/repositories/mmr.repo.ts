@@ -1,5 +1,5 @@
 import 'server-only';
-import { and, desc, eq, gte } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray } from 'drizzle-orm';
 import type { MmrEvent } from '@/domain/types';
 import { getDb } from '../index';
 import { mmrEvents } from '../schema';
@@ -80,6 +80,27 @@ export async function getMmrEventsSince(puuid: string, since: Date): Promise<Mmr
     .select()
     .from(mmrEvents)
     .where(and(eq(mmrEvents.puuid, puuid), gte(mmrEvents.playedAt, since)))
+    .orderBy(desc(mmrEvents.playedAt));
+
+  return rows.map(mapRowToMmrEvent);
+}
+
+/**
+ * Fetches stored MMR events for a specific set of match IDs so remake reconciliation
+ * (`isRemakeMatch`) does not depend on the UI pagination `limit`.
+ */
+export async function getMmrEventsByMatchIds(
+  puuid: string,
+  matchIds: string[],
+): Promise<MmrEvent[]> {
+  const db = getDb();
+  if (!db || matchIds.length === 0) return [];
+
+  const uniqueIds = Array.from(new Set(matchIds));
+  const rows = await db
+    .select()
+    .from(mmrEvents)
+    .where(and(eq(mmrEvents.puuid, puuid), inArray(mmrEvents.matchId, uniqueIds)))
     .orderBy(desc(mmrEvents.playedAt));
 
   return rows.map(mapRowToMmrEvent);

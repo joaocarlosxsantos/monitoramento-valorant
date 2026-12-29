@@ -43,6 +43,7 @@ vi.mock('@/db/repositories/accounts.repo', () => ({
 vi.mock('@/db/repositories/mmr.repo', () => ({
   getRecentMmrEvents: (...args: unknown[]) => getRecentMmrEventsMock(...args),
   getMmrEventsSince: (...args: unknown[]) => getMmrEventsSinceMock(...args),
+  getMmrEventsByMatchIds: vi.fn().mockResolvedValue([]),
   upsertMmrEvents: (...args: unknown[]) => upsertMmrEventsMock(...args),
 }));
 

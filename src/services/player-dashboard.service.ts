@@ -11,7 +11,11 @@ import {
   getOldestCompetitiveMatchPlayedAt,
   getRecentMatchPlayerStats,
 } from '@/db/repositories/matches.repo';
-import { getMmrEventsSince, getRecentMmrEvents } from '@/db/repositories/mmr.repo';
+import {
+  getMmrEventsByMatchIds,
+  getMmrEventsSince,
+  getRecentMmrEvents,
+} from '@/db/repositories/mmr.repo';
 import type { AccountRow } from '@/db/schema';
 import {
   aggregateByAgent,
@@ -115,6 +119,36 @@ function mergeMatches(
     }
   }
   return Array.from(byMatchId.values());
+}
+
+async function loadMissingMmrEventsForMatches(
+  puuid: string,
+  matchGroups: Array<MatchPlayerRecord[] | null | undefined>,
+  existingEvents: MmrEvent[],
+  source: string,
+): Promise<MmrEvent[]> {
+  const knownMatchIds = new Set(existingEvents.map((ev) => ev.matchId));
+  const missingIds = new Set<string>();
+  for (const group of matchGroups) {
+    if (!group) continue;
+    for (const match of group) {
+      if (!knownMatchIds.has(match.matchId)) {
+        missingIds.add(match.matchId);
+      }
+    }
+  }
+  if (missingIds.size === 0) return [];
+
+  try {
+    const rows = await getMmrEventsByMatchIds(puuid, Array.from(missingIds));
+    return Array.isArray(rows) ? rows : [];
+  } catch (err) {
+    logEvent('warn', 'db_read_match_mmr_events_failed', {
+      source,
+      ...extractSafeDbErrorMeta(err),
+    });
+    return [];
+  }
 }
 
 const memoryDashboardCache = new Map<string, MemoryCacheEntry>();
@@ -273,6 +307,7 @@ function assembleDashboardDto(input: {
   mmr: MmrSnapshot;
   mmrEvents: MmrEvent[];
   timelineMmrEvents?: MmrEvent[];
+  analyzedMmrEvents?: MmrEvent[];
   matches: MatchPlayerRecord[];
   todayMatches?: MatchPlayerRecord[];
   partyMatches?: MatchPlayerRecord[];
@@ -290,7 +325,10 @@ function assembleDashboardDto(input: {
 }): PlayerDashboardResponse {
   const now = input.now ?? new Date();
   const rank = buildRankSummary(input.mmr);
-  const mergedMmrEvents = mergeMmrEvents(input.mmrEvents, input.timelineMmrEvents);
+  const mergedMmrEvents = mergeMmrEvents(
+    mergeMmrEvents(input.mmrEvents, input.timelineMmrEvents),
+    input.analyzedMmrEvents,
+  );
   const matchesForToday = mergeMatches(input.matches, input.todayMatches);
   const todaySummary = computeTodaySummary({
     mmrEvents: mergedMmrEvents,
@@ -471,6 +509,13 @@ export async function getPlayerDashboard(input: {
       }),
     ]);
 
+    const dbAnalyzedMmrEvents = await loadMissingMmrEventsForMatches(
+      dbAccount.puuid,
+      [dbMatches, dbTodayMatches, dbPartyMatches, dbAnalyticsMatches],
+      mergeMmrEvents(dbEvents, dbTimelineEvents),
+      'dashboard',
+    );
+
     const lastSyncedMs = dbAccount.lastSyncedAt ? dbAccount.lastSyncedAt.getTime() : 0;
     const isFresh = Date.now() - lastSyncedMs < SYNC_FRESH_TTL_SECONDS * 1000;
     const profile = accountRowToProfile(dbAccount);
@@ -480,6 +525,7 @@ export async function getPlayerDashboard(input: {
       mmr: accountRowToMmr(dbAccount),
       mmrEvents: dbEvents,
       timelineMmrEvents: dbTimelineEvents,
+      analyzedMmrEvents: dbAnalyzedMmrEvents,
       matches: dbMatches,
       todayMatches: dbTodayMatches,
       partyMatches: dbPartyMatches,
@@ -743,6 +789,14 @@ export async function forceSyncPlayerDashboard(input: {
     const partyMatches = dbPartyMatches.length > 0 ? dbPartyMatches : syncedMatches;
     const analyticsMatches =
       dbAnalyticsMatches && dbAnalyticsMatches.length > 0 ? dbAnalyticsMatches : effectiveMatches;
+    const analyzedMmrEvents = dbAccount
+      ? await loadMissingMmrEventsForMatches(
+          synced.account.puuid,
+          [effectiveMatches, dbTodayMatches, partyMatches, analyticsMatches],
+          mergeMmrEvents(effectiveEvents, timelineMmrEvents),
+          'force_sync',
+        )
+      : [];
 
     memoryDashboardCache.set(memKey, {
       account: synced.account,
@@ -762,6 +816,7 @@ export async function forceSyncPlayerDashboard(input: {
         mmr: synced.mmr,
         mmrEvents: effectiveEvents,
         timelineMmrEvents,
+        analyzedMmrEvents,
         matches: effectiveMatches,
         todayMatches: dbTodayMatches,
         partyMatches,
@@ -850,6 +905,13 @@ export async function forceSyncPlayerDashboard(input: {
         }),
       ]);
 
+      const dbAnalyzedMmrEvents = await loadMissingMmrEventsForMatches(
+        dbAccount.puuid,
+        [dbMatches, dbTodayMatches, dbPartyMatches, dbAnalyticsMatches],
+        mergeMmrEvents(dbEvents, dbTimelineEvents),
+        'force_sync_fallback',
+      );
+
       return {
         status: 'ok',
         dto: assembleDashboardDto({
@@ -857,6 +919,7 @@ export async function forceSyncPlayerDashboard(input: {
           mmr: accountRowToMmr(dbAccount),
           mmrEvents: dbEvents,
           timelineMmrEvents: dbTimelineEvents,
+          analyzedMmrEvents: dbAnalyzedMmrEvents,
           matches: dbMatches,
           todayMatches: dbTodayMatches,
           partyMatches: dbPartyMatches,
@@ -967,7 +1030,18 @@ async function readDbWeeklyWindow(
       return null;
     }),
   ]);
-  return { mmrEvents, matches, oldestMatchPlayedAt, dbReadFailed };
+  const extraMatchEvents = await loadMissingMmrEventsForMatches(
+    account.puuid,
+    [matches],
+    mmrEvents,
+    'mcp_weekly_report',
+  );
+  return {
+    mmrEvents: mergeMmrEvents(mmrEvents, extraMatchEvents),
+    matches,
+    oldestMatchPlayedAt,
+    dbReadFailed,
+  };
 }
 
 export async function getPlayerWeeklyReport(input: {
