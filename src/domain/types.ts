@@ -393,6 +393,7 @@ export interface DashboardMeta {
   timezone: string;
   canonicalRegion: Region;
   staleReason: string | null;
+  analyticsFallback?: boolean;
 }
 
 export interface DailyRrEntry {

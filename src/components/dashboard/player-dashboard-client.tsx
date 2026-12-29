@@ -532,6 +532,7 @@ export function PlayerDashboardClient({
             <MapsPerformanceGrid
               maps={data.maps}
               bestAgentByMap={data.bestAgentByMap}
+              analyticsFallback={data.meta.analyticsFallback}
             />
           )}
         </div>

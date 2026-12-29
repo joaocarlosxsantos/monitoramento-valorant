@@ -277,6 +277,7 @@ function assembleDashboardDto(input: {
   todayMatches?: MatchPlayerRecord[];
   partyMatches?: MatchPlayerRecord[];
   analyticsMatches?: MatchPlayerRecord[];
+  analyticsFallback?: boolean;
   timezone: string;
   limit: number;
   hasMoreMatches?: boolean;
@@ -357,6 +358,7 @@ function assembleDashboardDto(input: {
       timezone: input.timezone,
       canonicalRegion: input.account.region,
       staleReason: input.staleReason,
+      analyticsFallback: Boolean(input.analyticsFallback),
     },
     account: input.account,
     rank,
@@ -482,6 +484,7 @@ export async function getPlayerDashboard(input: {
       todayMatches: dbTodayMatches,
       partyMatches: dbPartyMatches,
       analyticsMatches: dbAnalyticsMatches ?? undefined,
+      analyticsFallback: dbAnalyticsMatches === null,
       timezone: input.timezone,
       limit: input.limit,
       hasMoreMatches: dbMatches.length > input.limit,
@@ -763,6 +766,7 @@ export async function forceSyncPlayerDashboard(input: {
         todayMatches: dbTodayMatches,
         partyMatches,
         analyticsMatches,
+        analyticsFallback: Boolean(dbAccount) && dbAnalyticsMatches === null,
         timezone: input.timezone,
         limit: input.limit,
         hasMoreMatches: effectiveMatches.length > input.limit,
@@ -857,6 +861,7 @@ export async function forceSyncPlayerDashboard(input: {
           todayMatches: dbTodayMatches,
           partyMatches: dbPartyMatches,
           analyticsMatches: dbAnalyticsMatches ?? undefined,
+          analyticsFallback: dbAnalyticsMatches === null,
           timezone: input.timezone,
           limit: input.limit,
           hasMoreMatches: dbMatches.length > input.limit,

@@ -1,0 +1,188 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { AccountRow } from '@/db/schema';
+import type { MatchPlayerRecord } from '@/domain/types';
+
+const findAccountByLookupMock = vi.fn();
+const touchAccountManualSyncAtMock = vi.fn();
+const getRecentMmrEventsMock = vi.fn();
+const getMmrEventsSinceMock = vi.fn();
+const getRecentMatchPlayerStatsMock = vi.fn();
+const getMatchPlayerStatsSinceMock = vi.fn();
+const getCompetitiveMatchesWithPartyDataMock = vi.fn();
+const getCompetitiveMatchesForAnalyticsMock = vi.fn();
+
+vi.mock('@/db/repositories/accounts.repo', () => ({
+  findAccountByLookup: (...args: unknown[]) => findAccountByLookupMock(...args),
+  touchAccountManualSyncAt: (...args: unknown[]) => touchAccountManualSyncAtMock(...args),
+  upsertAccount: vi.fn().mockResolvedValue(undefined),
+}));
+
+vi.mock('@/db/repositories/mmr.repo', () => ({
+  getRecentMmrEvents: (...args: unknown[]) => getRecentMmrEventsMock(...args),
+  getMmrEventsSince: (...args: unknown[]) => getMmrEventsSinceMock(...args),
+  upsertMmrEvents: vi.fn().mockResolvedValue(undefined),
+}));
+
+vi.mock('@/db/repositories/matches.repo', () => ({
+  getRecentMatchPlayerStats: (...args: unknown[]) => getRecentMatchPlayerStatsMock(...args),
+  getMatchPlayerStatsSince: (...args: unknown[]) => getMatchPlayerStatsSinceMock(...args),
+  getCompetitiveMatchesWithPartyData: (...args: unknown[]) =>
+    getCompetitiveMatchesWithPartyDataMock(...args),
+  getCompetitiveMatchesForAnalytics: (...args: unknown[]) =>
+    getCompetitiveMatchesForAnalyticsMock(...args),
+  getOldestCompetitiveMatchPlayedAt: vi.fn().mockResolvedValue(null),
+  getLatestCompetitiveMatch: vi.fn().mockResolvedValue(null),
+  upsertMatchesAndStats: vi.fn().mockResolvedValue(undefined),
+}));
+
+vi.mock('@/db/repositories/snapshots.repo', () => ({
+  upsertDailySnapshot: vi.fn().mockResolvedValue(undefined),
+}));
+
+vi.mock('@/db/repositories/locks.repo', () => ({
+  acquireDbSyncLock: vi.fn().mockResolvedValue(true),
+  releaseDbSyncLock: vi.fn().mockResolvedValue(undefined),
+  consumeDbRateLimit: vi.fn().mockResolvedValue(1),
+  getDbProviderHealth: vi.fn().mockResolvedValue(null),
+  upsertDbProviderHealth: vi.fn().mockResolvedValue(undefined),
+}));
+
+import { getPlayerDashboard } from '@/services/player-dashboard.service';
+
+function makeAccountRow(): AccountRow {
+  const now = new Date();
+  return {
+    puuid: 'puuid-analytics-fb',
+    region: 'br',
+    platform: 'pc',
+    gameName: 'AnalyticsUser',
+    tagLine: 'BR1',
+    normalizedName: 'analyticsuser',
+    normalizedTag: 'br1',
+    accountLevel: 80,
+    cardSmallUrl: null,
+    cardWideUrl: null,
+    currentTierId: 15,
+    currentTierName: 'Platinum 1',
+    currentRr: 40,
+    currentElo: 1540,
+    lastRrChange: 15,
+    peakTierId: 16,
+    peakTierName: 'Platinum 2',
+    peakSeasonShort: 'e9a3',
+    lastSyncedAt: now,
+    lastManualSyncAt: null,
+    lastSyncStatus: 'ok',
+    lastSyncError: null,
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+function makeMatch(id: string, mapName: string): MatchPlayerRecord {
+  return {
+    matchId: id,
+    puuid: 'puuid-analytics-fb',
+    region: 'br',
+    platform: 'pc',
+    queueId: 'competitive',
+    queueName: 'Competitive',
+    seasonId: null,
+    mapId: null,
+    mapName,
+    startedAt: new Date().toISOString(),
+    durationMs: 1800000,
+    roundsPlayed: 20,
+    teamRedRounds: 13,
+    teamBlueRounds: 7,
+    winningTeam: 'Red',
+    team: 'Red',
+    won: true,
+    isDraw: false,
+    isRemake: false,
+    agentId: null,
+    agentName: 'Jett',
+    agentIconUrl: null,
+    tierIdAtMatch: 15,
+    kills: 20,
+    deaths: 12,
+    assists: 4,
+    score: 4800,
+    headshots: 10,
+    bodyshots: 30,
+    legshots: 5,
+    damageDealt: 3200,
+    damageReceived: 2100,
+    roundsWon: 13,
+    roundsLost: 7,
+    partyMembers: null,
+    roundStats: null,
+  };
+}
+
+const savedHenrikKey = process.env.HENRIK_API_KEY;
+
+describe('analyticsFallback flag on dashboard response', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    process.env.HENRIK_API_KEY = 'HDEV-test-key';
+    findAccountByLookupMock.mockResolvedValue(makeAccountRow());
+    getRecentMmrEventsMock.mockResolvedValue([]);
+    getMmrEventsSinceMock.mockResolvedValue([]);
+    getMatchPlayerStatsSinceMock.mockResolvedValue([]);
+    getCompetitiveMatchesWithPartyDataMock.mockResolvedValue([]);
+  });
+
+  afterEach(() => {
+    if (savedHenrikKey === undefined) {
+      delete process.env.HENRIK_API_KEY;
+    } else {
+      process.env.HENRIK_API_KEY = savedHenrikKey;
+    }
+  });
+
+  it('define analyticsFallback=true quando getCompetitiveMatchesForAnalytics falha e cai para partidas da janela', async () => {
+    const windowMatches = [makeMatch('m-1', 'Ascent'), makeMatch('m-2', 'Bind')];
+    getRecentMatchPlayerStatsMock.mockResolvedValue(windowMatches);
+    getCompetitiveMatchesForAnalyticsMock.mockRejectedValue(new Error('db timeout'));
+
+    const { dto } = await getPlayerDashboard({
+      region: 'br',
+      name: 'AnalyticsUser',
+      tag: 'BR1',
+      timezone: 'America/Sao_Paulo',
+      queue: 'competitive',
+      limit: 20,
+      allowRevalidate: false,
+    });
+
+    expect(dto.meta.analyticsFallback).toBe(true);
+    expect(dto.maps.map((m) => m.mapName).sort()).toEqual(['Ascent', 'Bind']);
+    expect(dto.bestAgentByMap.analyzedMatchesCount).toBe(2);
+  });
+
+  it('define analyticsFallback=false quando getCompetitiveMatchesForAnalytics sucede', async () => {
+    const windowMatches = [makeMatch('m-1', 'Ascent')];
+    const analyticsMatches = [
+      makeMatch('m-1', 'Ascent'),
+      makeMatch('m-2', 'Haven'),
+      makeMatch('m-3', 'Split'),
+    ];
+    getRecentMatchPlayerStatsMock.mockResolvedValue(windowMatches);
+    getCompetitiveMatchesForAnalyticsMock.mockResolvedValue(analyticsMatches);
+
+    const { dto } = await getPlayerDashboard({
+      region: 'br',
+      name: 'AnalyticsUser',
+      tag: 'BR1',
+      timezone: 'America/Sao_Paulo',
+      queue: 'competitive',
+      limit: 20,
+      allowRevalidate: false,
+    });
+
+    expect(dto.meta.analyticsFallback).toBe(false);
+    expect(dto.maps.map((m) => m.mapName).sort()).toEqual(['Ascent', 'Haven', 'Split']);
+    expect(dto.bestAgentByMap.analyzedMatchesCount).toBe(3);
+  });
+});
