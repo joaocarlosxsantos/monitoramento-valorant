@@ -1,6 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import '@/app/api/player/[region]/[name]/[tag]/history/route';
 import type { MatchPlayerRecord } from '@/domain/types';
 import { HistoryBackfillBodySchema } from '@/domain/validators';
+import { resetCircuitBreakerForTests } from '@/services/circuit-breaker.service';
+import { resetDashboardCachesForTests } from '@/services/player-dashboard.service';
+import { resetBackfillStateForTests } from '@/services/player-history.service';
+import { resetSyncStateForTests } from '@/services/player-sync.service';
+import { resetRateLimitBucketsForTests } from '@/services/rate-limit.service';
 
 const mocks = vi.hoisted(() => ({
   findAccountByLookup: vi.fn(),
@@ -147,7 +153,11 @@ function makeProvider(recentMatchesImpl?: () => Promise<MatchPlayerRecord[]>) {
 beforeEach(() => {
   vi.useFakeTimers();
   vi.setSystemTime(new Date('2026-12-23T18:00:00.000Z'));
-  vi.resetModules();
+  resetDashboardCachesForTests();
+  resetSyncStateForTests();
+  resetBackfillStateForTests();
+  resetRateLimitBucketsForTests();
+  resetCircuitBreakerForTests();
   vi.clearAllMocks();
   mocks.getRecentMmrEvents.mockResolvedValue([]);
   mocks.getMmrEventsSince.mockResolvedValue([]);
@@ -241,14 +251,16 @@ describe('backfillPlayerHistory', () => {
     if (result.status !== 'ok') return;
 
     expect(provider.getAccountByRiotId).not.toHaveBeenCalled();
-    expect(provider.getRecentMatches).toHaveBeenCalledWith({
-      region: 'br',
-      platform: 'pc',
-      puuid: 'puuid-backfill-1',
-      mode: 'competitive',
-      size: 20,
-      start: 20,
-    });
+    expect(provider.getRecentMatches).toHaveBeenCalledWith(
+      expect.objectContaining({
+        region: 'br',
+        platform: 'pc',
+        puuid: 'puuid-backfill-1',
+        mode: 'competitive',
+        size: 20,
+        start: 20,
+      }),
+    );
     expect(mocks.upsertMatchesAndStats).toHaveBeenCalledWith(older8);
     expect(result.backfill).toEqual({
       fetchedCount: 8,

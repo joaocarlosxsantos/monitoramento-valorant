@@ -89,3 +89,7 @@ export async function recordProviderFailure(
     lastStatusCode: statusCode,
   }).catch(() => {});
 }
+
+export function resetCircuitBreakerForTests(): void {
+  memoryState.clear();
+}

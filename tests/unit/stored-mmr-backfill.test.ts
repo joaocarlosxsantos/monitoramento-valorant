@@ -1,6 +1,30 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import '@/domain/rr-timeline';
+import '@/domain/today-summary';
+import '@/providers/mock/provider';
 import type { MmrEvent } from '@/domain/types';
 import { HenrikDevProvider } from '@/providers/henrikdev/provider';
+import { resetCircuitBreakerForTests } from '@/services/circuit-breaker.service';
+import { resetSyncStateForTests } from '@/services/player-sync.service';
+import { resetRateLimitBucketsForTests } from '@/services/rate-limit.service';
+
+const mmrRepoState = vi.hoisted(() => ({
+  current: null as {
+    upsertMmrEvents: (puuid: string, events: MmrEvent[], rawSource?: string) => Promise<void>;
+    getMmrEventsSince: (puuid: string, since: Date) => Promise<MmrEvent[]>;
+    getRecentMmrEvents: (puuid: string, limit?: number) => Promise<MmrEvent[]>;
+  } | null,
+}));
+
+vi.mock('@/db/repositories/mmr.repo', () => ({
+  upsertMmrEvents: (puuid: string, events: MmrEvent[], rawSource?: string) =>
+    mmrRepoState.current ? mmrRepoState.current.upsertMmrEvents(puuid, events, rawSource) : Promise.resolve(),
+  getMmrEventsSince: (puuid: string, since: Date) =>
+    mmrRepoState.current ? mmrRepoState.current.getMmrEventsSince(puuid, since) : Promise.resolve([]),
+  getRecentMmrEvents: (puuid: string, limit?: number) =>
+    mmrRepoState.current ? mmrRepoState.current.getRecentMmrEvents(puuid, limit) : Promise.resolve([]),
+  getMmrEventsByMatchIds: async () => [],
+}));
 
 function buildDailyEvents(dates: string[], gamesPerDay: number, deltaPerGame: number): MmrEvent[] {
   const events: MmrEvent[] = [];
@@ -68,9 +92,17 @@ function createInMemoryMmrRepo() {
 describe('Stored MMR History v2 backfill & HenrikDevProvider', () => {
   beforeEach(() => {
     vi.useFakeTimers({ now: new Date('2026-12-23T18:00:00.000Z') });
+    mmrRepoState.current = null;
+    resetCircuitBreakerForTests();
+    resetSyncStateForTests();
+    resetRateLimitBucketsForTests();
   });
 
   afterEach(() => {
+    mmrRepoState.current = null;
+    resetCircuitBreakerForTests();
+    resetSyncStateForTests();
+    resetRateLimitBucketsForTests();
     vi.useRealTimers();
     vi.unstubAllEnvs();
     vi.unstubAllGlobals();
@@ -122,7 +154,7 @@ describe('Stored MMR History v2 backfill & HenrikDevProvider', () => {
   });
 
   it('falha do endpoint stored não falha o sync nem aciona o circuit breaker', async () => {
-    vi.resetModules();
+    resetCircuitBreakerForTests();
     const { MockValorantProvider } = await import('@/providers/mock/provider');
     const { ProviderError } = await import('@/providers/types');
     const circuitService = await import('@/services/circuit-breaker.service');
@@ -174,9 +206,9 @@ describe('Stored MMR History v2 backfill & HenrikDevProvider', () => {
   });
 
   it('chama stored-mmr-history exatamente 1 vez em todo sync, sempre após gravar o endpoint atual', async () => {
-    vi.resetModules();
+    resetCircuitBreakerForTests();
     const repo = createInMemoryMmrRepo();
-    vi.doMock('@/db/repositories/mmr.repo', () => repo.mock);
+    mmrRepoState.current = repo.mock;
 
     const { MockValorantProvider } = await import('@/providers/mock/provider');
     const { syncPlayerAccount } = await import('@/services/player-sync.service');
@@ -213,13 +245,13 @@ describe('Stored MMR History v2 backfill & HenrikDevProvider', () => {
     expect(callOrder[0]?.startsWith('upsert:')).toBe(true);
     expect(callOrder[1]).toBe('stored');
 
-    vi.doUnmock('@/db/repositories/mmr.repo');
+    mmrRepoState.current = null;
   });
 
   it('dois syncs separados por dias não deixam buraco no total da linha do tempo', async () => {
-    vi.resetModules();
+    resetCircuitBreakerForTests();
     const repo = createInMemoryMmrRepo();
-    vi.doMock('@/db/repositories/mmr.repo', () => repo.mock);
+    mmrRepoState.current = repo.mock;
 
     const { MockValorantProvider } = await import('@/providers/mock/provider');
     const { syncPlayerAccount } = await import('@/services/player-sync.service');
@@ -322,13 +354,13 @@ describe('Stored MMR History v2 backfill & HenrikDevProvider', () => {
     expect(tl2.totalRrNet).toBe(350);
     expect(tl2.totalMatchesCount).toBe(35);
 
-    vi.doUnmock('@/db/repositories/mmr.repo');
+    mmrRepoState.current = null;
   });
 
   it('falha do stored no segundo sync não derruba nem abre circuit breaker, e terceiro sync cura o buraco', async () => {
-    vi.resetModules();
+    resetCircuitBreakerForTests();
     const repo = createInMemoryMmrRepo();
-    vi.doMock('@/db/repositories/mmr.repo', () => repo.mock);
+    mmrRepoState.current = repo.mock;
 
     const { MockValorantProvider } = await import('@/providers/mock/provider');
     const { ProviderError } = await import('@/providers/types');
@@ -455,11 +487,11 @@ describe('Stored MMR History v2 backfill & HenrikDevProvider', () => {
     expect(tl3.totalRrNet).toBe(350);
     expect(tl3.totalMatchesCount).toBe(35);
 
-    vi.doUnmock('@/db/repositories/mmr.repo');
+    mmrRepoState.current = null;
   });
 
   it('deduplica matchId entre mmr-history atual e stored-mmr-history sem contar RR em dobro', async () => {
-    vi.resetModules();
+    resetCircuitBreakerForTests();
     const { MockValorantProvider } = await import('@/providers/mock/provider');
     const { syncPlayerAccount } = await import('@/services/player-sync.service');
     const { computeDailyRrTimeline } = await import('@/domain/rr-timeline');
@@ -607,7 +639,7 @@ describe('Stored MMR History v2 backfill & HenrikDevProvider', () => {
   });
 
   it('timeout no stored-mmr-history não quebra o sync nem aciona o circuit breaker', async () => {
-    vi.resetModules();
+    resetCircuitBreakerForTests();
     const { MockValorantProvider } = await import('@/providers/mock/provider');
     const { ProviderError } = await import('@/providers/types');
     const circuitService = await import('@/services/circuit-breaker.service');

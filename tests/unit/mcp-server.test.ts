@@ -1,7 +1,107 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import '@/app/api/mcp/route';
+import '@/providers/mock/provider';
+import '@/server/mcp/server';
 import type { AccountRow } from '@/db/schema';
 import type { AccountProfile, MatchPlayerRecord, MmrEvent, MmrSnapshot } from '@/domain/types';
 import { ProviderError, type ValorantDataProvider } from '@/providers/types';
+import { resetCircuitBreakerForTests } from '@/services/circuit-breaker.service';
+import { resetDashboardCachesForTests } from '@/services/player-dashboard.service';
+import { resetBackfillStateForTests } from '@/services/player-history.service';
+import { resetSyncStateForTests } from '@/services/player-sync.service';
+import { resetRateLimitBucketsForTests } from '@/services/rate-limit.service';
+
+const mockOverrides = vi.hoisted(() => new Map<string, Record<string, unknown>>());
+
+function overrideMock(modulePath: string, factory: () => Record<string, unknown>): void {
+  mockOverrides.set(modulePath, factory());
+}
+
+function createDelegatingMock(
+  modulePath: string,
+  actual: Record<string, unknown>,
+  exportNames: string[],
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const name of exportNames) {
+    out[name] = (...args: unknown[]) => {
+      const ov = mockOverrides.get(modulePath);
+      if (ov && name in ov && typeof ov[name] === 'function') {
+        return (ov[name] as (...a: unknown[]) => unknown)(...args);
+      }
+      if (typeof actual[name] === 'function') {
+        return (actual[name] as (...a: unknown[]) => unknown)(...args);
+      }
+      return undefined;
+    };
+  }
+  return out;
+}
+
+vi.mock('@/providers/factory', async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  return createDelegatingMock('@/providers/factory', actual, ['selectValorantProvider']);
+});
+
+vi.mock('@/db/repositories/accounts.repo', async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  return createDelegatingMock('@/db/repositories/accounts.repo', actual, [
+    'findAccountByLookup',
+    'upsertAccount',
+    'touchAccountManualSyncAt',
+  ]);
+});
+
+vi.mock('@/db/repositories/matches.repo', async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  return createDelegatingMock('@/db/repositories/matches.repo', actual, [
+    'getRecentMatchPlayerStats',
+    'getMatchPlayerStatsSince',
+    'getCompetitiveMatchesWithPartyData',
+    'getCompetitiveMatchesForAnalytics',
+    'getOldestCompetitiveMatchPlayedAt',
+    'getLatestCompetitiveMatch',
+    'upsertMatchesAndStats',
+    'findMatchById',
+  ]);
+});
+
+vi.mock('@/db/repositories/mmr.repo', async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  return createDelegatingMock('@/db/repositories/mmr.repo', actual, [
+    'getRecentMmrEvents',
+    'getMmrEventsSince',
+    'getMmrEventsByMatchIds',
+    'upsertMmrEvents',
+  ]);
+});
+
+vi.mock('@/db/repositories/locks.repo', async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  return createDelegatingMock('@/db/repositories/locks.repo', actual, [
+    'acquireDbSyncLock',
+    'releaseDbSyncLock',
+    'consumeDbRateLimit',
+    'getDbProviderHealth',
+    'upsertDbProviderHealth',
+  ]);
+});
+
+vi.mock('@/db/repositories/snapshots.repo', async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  return createDelegatingMock('@/db/repositories/snapshots.repo', actual, [
+    'upsertDailySnapshot',
+  ]);
+});
+
+function resetMcpTestState(): void {
+  mockOverrides.clear();
+  resetDashboardCachesForTests();
+  resetSyncStateForTests();
+  resetBackfillStateForTests();
+  resetCircuitBreakerForTests();
+  resetRateLimitBucketsForTests();
+}
 
 function makeDbAccountRow(overrides: Partial<AccountRow> = {}): AccountRow {
   return {
@@ -128,18 +228,13 @@ describe('MCP protocol & route handler', () => {
   beforeEach(() => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-12-23T10:00:00.000Z')); // 07:00 America/Sao_Paulo
-    vi.resetModules();
+    resetMcpTestState();
   });
 
   afterEach(() => {
     vi.useRealTimers();
     vi.restoreAllMocks();
-    vi.doUnmock('@/providers/factory');
-    vi.doUnmock('@/db/repositories/accounts.repo');
-    vi.doUnmock('@/db/repositories/matches.repo');
-    vi.doUnmock('@/db/repositories/mmr.repo');
-    vi.doUnmock('@/db/repositories/locks.repo');
-    vi.doUnmock('@/db/repositories/snapshots.repo');
+    resetMcpTestState();
   });
 
   it('responde initialize, notifications/*, ping, tools/list e erros JSON-RPC corretamente', async () => {
@@ -334,13 +429,13 @@ describe('MCP protocol & route handler', () => {
       getStoredMmrHistory: vi.fn().mockResolvedValue([]),
     };
 
-    vi.doMock('@/providers/factory', () => ({ selectValorantProvider: () => provider }));
-    vi.doMock('@/db/repositories/accounts.repo', () => ({
+    overrideMock('@/providers/factory', () => ({ selectValorantProvider: () => provider }));
+    overrideMock('@/db/repositories/accounts.repo', () => ({
       findAccountByLookup: vi.fn().mockResolvedValue(storedAccount),
       upsertAccount: vi.fn().mockResolvedValue(storedAccount),
       touchAccountManualSyncAt: vi.fn().mockResolvedValue(undefined),
     }));
-    vi.doMock('@/db/repositories/matches.repo', () => ({
+    overrideMock('@/db/repositories/matches.repo', () => ({
       getMatchPlayerStatsSince: vi.fn().mockResolvedValue([freshMatch]),
       getLatestCompetitiveMatch: vi.fn().mockResolvedValue(null),
       getOldestCompetitiveMatchPlayedAt: vi.fn().mockResolvedValue(new Date('2026-12-01T00:00:00.000Z')),
@@ -349,20 +444,20 @@ describe('MCP protocol & route handler', () => {
       getCompetitiveMatchesWithPartyData: vi.fn().mockResolvedValue([]),
       getCompetitiveMatchesForAnalytics: vi.fn().mockResolvedValue([]),
     }));
-    vi.doMock('@/db/repositories/mmr.repo', () => ({
+    overrideMock('@/db/repositories/mmr.repo', () => ({
       getMmrEventsByMatchIds: vi.fn().mockResolvedValue([]),
       getMmrEventsSince: vi.fn().mockResolvedValue([freshEvent]),
       upsertMmrEvents: vi.fn().mockResolvedValue(undefined),
       getRecentMmrEvents: vi.fn().mockResolvedValue([]),
     }));
-    vi.doMock('@/db/repositories/locks.repo', () => ({
+    overrideMock('@/db/repositories/locks.repo', () => ({
       acquireDbSyncLock: vi.fn().mockResolvedValue(true),
       releaseDbSyncLock: vi.fn().mockResolvedValue(undefined),
       consumeDbRateLimit: vi.fn().mockResolvedValue(null),
       getDbProviderHealth: vi.fn().mockResolvedValue(null),
       upsertDbProviderHealth: vi.fn().mockResolvedValue(undefined),
     }));
-    vi.doMock('@/db/repositories/snapshots.repo', () => ({
+    overrideMock('@/db/repositories/snapshots.repo', () => ({
       upsertDailySnapshot: vi.fn().mockResolvedValue(undefined),
     }));
 
@@ -425,13 +520,13 @@ describe('MCP protocol & route handler', () => {
     };
 
     const touchManualMock = vi.fn().mockResolvedValue(undefined);
-    vi.doMock('@/providers/factory', () => ({ selectValorantProvider: () => provider }));
-    vi.doMock('@/db/repositories/accounts.repo', () => ({
+    overrideMock('@/providers/factory', () => ({ selectValorantProvider: () => provider }));
+    overrideMock('@/db/repositories/accounts.repo', () => ({
       findAccountByLookup: vi.fn().mockResolvedValue(storedAccount),
       upsertAccount: vi.fn().mockResolvedValue(storedAccount),
       touchAccountManualSyncAt: touchManualMock,
     }));
-    vi.doMock('@/db/repositories/matches.repo', () => ({
+    overrideMock('@/db/repositories/matches.repo', () => ({
       getMatchPlayerStatsSince: vi.fn().mockResolvedValue([storedMatch]),
       getLatestCompetitiveMatch: vi.fn().mockResolvedValue(null),
       getOldestCompetitiveMatchPlayedAt: vi.fn().mockResolvedValue(new Date('2026-12-01T00:00:00.000Z')),
@@ -440,20 +535,20 @@ describe('MCP protocol & route handler', () => {
       getCompetitiveMatchesWithPartyData: vi.fn().mockResolvedValue([]),
       getCompetitiveMatchesForAnalytics: vi.fn().mockResolvedValue([]),
     }));
-    vi.doMock('@/db/repositories/mmr.repo', () => ({
+    overrideMock('@/db/repositories/mmr.repo', () => ({
       getMmrEventsByMatchIds: vi.fn().mockResolvedValue([]),
       getMmrEventsSince: vi.fn().mockResolvedValue([storedEvent]),
       upsertMmrEvents: vi.fn().mockResolvedValue(undefined),
       getRecentMmrEvents: vi.fn().mockResolvedValue([]),
     }));
-    vi.doMock('@/db/repositories/locks.repo', () => ({
+    overrideMock('@/db/repositories/locks.repo', () => ({
       acquireDbSyncLock: vi.fn().mockResolvedValue(true),
       releaseDbSyncLock: vi.fn().mockResolvedValue(undefined),
       consumeDbRateLimit: vi.fn().mockResolvedValue(null),
       getDbProviderHealth: vi.fn().mockResolvedValue(null),
       upsertDbProviderHealth: vi.fn().mockResolvedValue(undefined),
     }));
-    vi.doMock('@/db/repositories/snapshots.repo', () => ({
+    overrideMock('@/db/repositories/snapshots.repo', () => ({
       upsertDailySnapshot: vi.fn().mockResolvedValue(undefined),
     }));
 
@@ -523,13 +618,13 @@ describe('MCP protocol & route handler', () => {
       getRecentMatches: vi.fn(),
     };
 
-    vi.doMock('@/providers/factory', () => ({ selectValorantProvider: () => provider }));
-    vi.doMock('@/db/repositories/accounts.repo', () => ({
+    overrideMock('@/providers/factory', () => ({ selectValorantProvider: () => provider }));
+    overrideMock('@/db/repositories/accounts.repo', () => ({
       findAccountByLookup: vi.fn().mockResolvedValue(null),
       upsertAccount: vi.fn(),
       touchAccountManualSyncAt: vi.fn(),
     }));
-    vi.doMock('@/db/repositories/locks.repo', () => ({
+    overrideMock('@/db/repositories/locks.repo', () => ({
       acquireDbSyncLock: vi.fn().mockResolvedValue(true),
       releaseDbSyncLock: vi.fn().mockResolvedValue(undefined),
       consumeDbRateLimit: vi.fn().mockResolvedValue(null),
@@ -562,7 +657,7 @@ describe('MCP protocol & route handler', () => {
   });
 
   it('HTTP route /api/mcp: GET/DELETE -> 405, >16KB -> 413, JSON inválido -> 400, notification -> 202, rate limit -> 429', async () => {
-    vi.doMock('@/db/repositories/locks.repo', () => ({
+    overrideMock('@/db/repositories/locks.repo', () => ({
       acquireDbSyncLock: vi.fn().mockResolvedValue(true),
       releaseDbSyncLock: vi.fn().mockResolvedValue(undefined),
       consumeDbRateLimit: vi.fn().mockResolvedValue(null),
@@ -655,13 +750,13 @@ describe('MCP protocol & route handler', () => {
     const findMock = vi.fn().mockResolvedValue(freshAccount);
     const lockMock = vi.fn().mockResolvedValue(false); // lock ocupado
 
-    vi.doMock('@/providers/factory', () => ({ selectValorantProvider: () => provider }));
-    vi.doMock('@/db/repositories/accounts.repo', () => ({
+    overrideMock('@/providers/factory', () => ({ selectValorantProvider: () => provider }));
+    overrideMock('@/db/repositories/accounts.repo', () => ({
       findAccountByLookup: findMock,
       upsertAccount: vi.fn(),
       touchAccountManualSyncAt: vi.fn(),
     }));
-    vi.doMock('@/db/repositories/matches.repo', () => ({
+    overrideMock('@/db/repositories/matches.repo', () => ({
       getMatchPlayerStatsSince: vi.fn().mockResolvedValue([storedMatch]),
       getLatestCompetitiveMatch: vi.fn().mockResolvedValue(null),
       getOldestCompetitiveMatchPlayedAt: vi.fn().mockResolvedValue(new Date('2026-12-01T00:00:00.000Z')),
@@ -670,13 +765,13 @@ describe('MCP protocol & route handler', () => {
       getCompetitiveMatchesWithPartyData: vi.fn().mockResolvedValue([]),
       getCompetitiveMatchesForAnalytics: vi.fn().mockResolvedValue([]),
     }));
-    vi.doMock('@/db/repositories/mmr.repo', () => ({
+    overrideMock('@/db/repositories/mmr.repo', () => ({
       getMmrEventsByMatchIds: vi.fn().mockResolvedValue([]),
       getMmrEventsSince: vi.fn().mockResolvedValue([storedEvent]),
       upsertMmrEvents: vi.fn(),
       getRecentMmrEvents: vi.fn().mockResolvedValue([]),
     }));
-    vi.doMock('@/db/repositories/locks.repo', () => ({
+    overrideMock('@/db/repositories/locks.repo', () => ({
       acquireDbSyncLock: lockMock,
       releaseDbSyncLock: vi.fn().mockResolvedValue(undefined),
       consumeDbRateLimit: vi.fn().mockResolvedValue(null),
@@ -737,13 +832,13 @@ describe('MCP protocol & route handler', () => {
     const { MockValorantProvider } = await import('@/providers/mock/provider');
     const provider = new MockValorantProvider();
 
-    vi.doMock('@/providers/factory', () => ({ selectValorantProvider: () => provider }));
-    vi.doMock('@/db/repositories/accounts.repo', () => ({
+    overrideMock('@/providers/factory', () => ({ selectValorantProvider: () => provider }));
+    overrideMock('@/db/repositories/accounts.repo', () => ({
       findAccountByLookup: vi.fn().mockResolvedValue(null),
       upsertAccount: vi.fn().mockResolvedValue(null),
       touchAccountManualSyncAt: vi.fn().mockResolvedValue(undefined),
     }));
-    vi.doMock('@/db/repositories/matches.repo', () => ({
+    overrideMock('@/db/repositories/matches.repo', () => ({
       getMatchPlayerStatsSince: vi.fn().mockResolvedValue([]),
       getLatestCompetitiveMatch: vi.fn().mockResolvedValue(null),
       getOldestCompetitiveMatchPlayedAt: vi.fn().mockResolvedValue(null),
@@ -752,20 +847,20 @@ describe('MCP protocol & route handler', () => {
       getCompetitiveMatchesWithPartyData: vi.fn().mockResolvedValue([]),
       getCompetitiveMatchesForAnalytics: vi.fn().mockResolvedValue([]),
     }));
-    vi.doMock('@/db/repositories/mmr.repo', () => ({
+    overrideMock('@/db/repositories/mmr.repo', () => ({
       getMmrEventsByMatchIds: vi.fn().mockResolvedValue([]),
       getMmrEventsSince: vi.fn().mockResolvedValue([]),
       upsertMmrEvents: vi.fn().mockResolvedValue(undefined),
       getRecentMmrEvents: vi.fn().mockResolvedValue([]),
     }));
-    vi.doMock('@/db/repositories/locks.repo', () => ({
+    overrideMock('@/db/repositories/locks.repo', () => ({
       acquireDbSyncLock: vi.fn().mockResolvedValue(true),
       releaseDbSyncLock: vi.fn().mockResolvedValue(undefined),
       consumeDbRateLimit: vi.fn().mockResolvedValue(null),
       getDbProviderHealth: vi.fn().mockResolvedValue(null),
       upsertDbProviderHealth: vi.fn().mockResolvedValue(undefined),
     }));
-    vi.doMock('@/db/repositories/snapshots.repo', () => ({
+    overrideMock('@/db/repositories/snapshots.repo', () => ({
       upsertDailySnapshot: vi.fn().mockResolvedValue(undefined),
     }));
 
@@ -829,13 +924,13 @@ describe('MCP protocol & route handler', () => {
     };
 
     const findMock = vi.fn().mockResolvedValue(null);
-    vi.doMock('@/providers/factory', () => ({ selectValorantProvider: () => partialProvider }));
-    vi.doMock('@/db/repositories/accounts.repo', () => ({
+    overrideMock('@/providers/factory', () => ({ selectValorantProvider: () => partialProvider }));
+    overrideMock('@/db/repositories/accounts.repo', () => ({
       findAccountByLookup: findMock,
       upsertAccount: vi.fn().mockResolvedValue(null),
       touchAccountManualSyncAt: vi.fn().mockResolvedValue(undefined),
     }));
-    vi.doMock('@/db/repositories/matches.repo', () => ({
+    overrideMock('@/db/repositories/matches.repo', () => ({
       getMatchPlayerStatsSince: vi.fn().mockResolvedValue([]),
       getLatestCompetitiveMatch: vi.fn().mockResolvedValue(null),
       getOldestCompetitiveMatchPlayedAt: vi.fn().mockResolvedValue(null),
@@ -844,20 +939,20 @@ describe('MCP protocol & route handler', () => {
       getCompetitiveMatchesWithPartyData: vi.fn().mockResolvedValue([]),
       getCompetitiveMatchesForAnalytics: vi.fn().mockResolvedValue([]),
     }));
-    vi.doMock('@/db/repositories/mmr.repo', () => ({
+    overrideMock('@/db/repositories/mmr.repo', () => ({
       getMmrEventsByMatchIds: vi.fn().mockResolvedValue([]),
       getMmrEventsSince: vi.fn().mockResolvedValue([]),
       upsertMmrEvents: vi.fn().mockResolvedValue(undefined),
       getRecentMmrEvents: vi.fn().mockResolvedValue([]),
     }));
-    vi.doMock('@/db/repositories/locks.repo', () => ({
+    overrideMock('@/db/repositories/locks.repo', () => ({
       acquireDbSyncLock: vi.fn().mockResolvedValue(true),
       releaseDbSyncLock: vi.fn().mockResolvedValue(undefined),
       consumeDbRateLimit: vi.fn().mockResolvedValue(null),
       getDbProviderHealth: vi.fn().mockResolvedValue(null),
       upsertDbProviderHealth: vi.fn().mockResolvedValue(undefined),
     }));
-    vi.doMock('@/db/repositories/snapshots.repo', () => ({
+    overrideMock('@/db/repositories/snapshots.repo', () => ({
       upsertDailySnapshot: vi.fn().mockResolvedValue(undefined),
     }));
 
@@ -952,13 +1047,13 @@ describe('MCP protocol & route handler', () => {
 
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
 
-    vi.doMock('@/providers/factory', () => ({ selectValorantProvider: () => provider }));
-    vi.doMock('@/db/repositories/accounts.repo', () => ({
+    overrideMock('@/providers/factory', () => ({ selectValorantProvider: () => provider }));
+    overrideMock('@/db/repositories/accounts.repo', () => ({
       findAccountByLookup: vi.fn().mockResolvedValue(freshAccount),
       upsertAccount: vi.fn(),
       touchAccountManualSyncAt: vi.fn(),
     }));
-    vi.doMock('@/db/repositories/matches.repo', () => ({
+    overrideMock('@/db/repositories/matches.repo', () => ({
       getMatchPlayerStatsSince: vi.fn().mockRejectedValue(new Error('db matches timeout')),
       getLatestCompetitiveMatch: vi.fn().mockResolvedValue(null),
       getOldestCompetitiveMatchPlayedAt: vi.fn().mockResolvedValue(new Date('2026-12-01T00:00:00.000Z')),
@@ -967,13 +1062,13 @@ describe('MCP protocol & route handler', () => {
       getCompetitiveMatchesWithPartyData: vi.fn().mockResolvedValue([]),
       getCompetitiveMatchesForAnalytics: vi.fn().mockResolvedValue([]),
     }));
-    vi.doMock('@/db/repositories/mmr.repo', () => ({
+    overrideMock('@/db/repositories/mmr.repo', () => ({
       getMmrEventsByMatchIds: vi.fn().mockResolvedValue([]),
       getMmrEventsSince: vi.fn().mockRejectedValue(new Error('db mmr timeout')),
       upsertMmrEvents: vi.fn(),
       getRecentMmrEvents: vi.fn().mockResolvedValue([]),
     }));
-    vi.doMock('@/db/repositories/locks.repo', () => ({
+    overrideMock('@/db/repositories/locks.repo', () => ({
       acquireDbSyncLock: vi.fn().mockResolvedValue(true),
       releaseDbSyncLock: vi.fn().mockResolvedValue(undefined),
       consumeDbRateLimit: vi.fn().mockResolvedValue(null),
@@ -1013,18 +1108,13 @@ describe('MCP backfill de lacuna entre sincronizações (fim de semana > 20 part
   beforeEach(() => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-12-23T10:00:00.000Z')); // 07:00 America/Sao_Paulo
-    vi.resetModules();
+    resetMcpTestState();
   });
 
   afterEach(() => {
     vi.useRealTimers();
     vi.restoreAllMocks();
-    vi.doUnmock('@/providers/factory');
-    vi.doUnmock('@/db/repositories/accounts.repo');
-    vi.doUnmock('@/db/repositories/matches.repo');
-    vi.doUnmock('@/db/repositories/mmr.repo');
-    vi.doUnmock('@/db/repositories/locks.repo');
-    vi.doUnmock('@/db/repositories/snapshots.repo');
+    resetMcpTestState();
   });
 
   function makeSeriesMatches(
@@ -1086,13 +1176,13 @@ describe('MCP backfill de lacuna entre sincronizações (fim de semana > 20 part
       lastSyncedAt: new Date('2026-12-19T23:00:00.000Z'),
     });
 
-    vi.doMock('@/providers/factory', () => ({ selectValorantProvider: () => provider }));
-    vi.doMock('@/db/repositories/accounts.repo', () => ({
+    overrideMock('@/providers/factory', () => ({ selectValorantProvider: () => provider }));
+    overrideMock('@/db/repositories/accounts.repo', () => ({
       findAccountByLookup: vi.fn().mockResolvedValue(staleAccount),
       upsertAccount: vi.fn().mockResolvedValue(staleAccount),
       touchAccountManualSyncAt: vi.fn().mockResolvedValue(undefined),
     }));
-    vi.doMock('@/db/repositories/matches.repo', () => ({
+    overrideMock('@/db/repositories/matches.repo', () => ({
       getMatchPlayerStatsSince: vi.fn().mockImplementation(async () => [...storedInDb]),
       getLatestCompetitiveMatch: vi.fn().mockResolvedValue({
         matchId: fridayAnchor.matchId,
@@ -1106,20 +1196,20 @@ describe('MCP backfill de lacuna entre sincronizações (fim de semana > 20 part
       getCompetitiveMatchesWithPartyData: vi.fn().mockResolvedValue([]),
       getCompetitiveMatchesForAnalytics: vi.fn().mockResolvedValue([]),
     }));
-    vi.doMock('@/db/repositories/mmr.repo', () => ({
+    overrideMock('@/db/repositories/mmr.repo', () => ({
       getMmrEventsByMatchIds: vi.fn().mockResolvedValue([]),
       getMmrEventsSince: vi.fn().mockResolvedValue([]),
       upsertMmrEvents: vi.fn().mockResolvedValue(undefined),
       getRecentMmrEvents: vi.fn().mockResolvedValue([]),
     }));
-    vi.doMock('@/db/repositories/locks.repo', () => ({
+    overrideMock('@/db/repositories/locks.repo', () => ({
       acquireDbSyncLock: vi.fn().mockResolvedValue(true),
       releaseDbSyncLock: vi.fn().mockResolvedValue(undefined),
       consumeDbRateLimit: vi.fn().mockResolvedValue(null),
       getDbProviderHealth: vi.fn().mockResolvedValue(null),
       upsertDbProviderHealth: vi.fn().mockResolvedValue(undefined),
     }));
-    vi.doMock('@/db/repositories/snapshots.repo', () => ({
+    overrideMock('@/db/repositories/snapshots.repo', () => ({
       upsertDailySnapshot: vi.fn().mockResolvedValue(undefined),
     }));
 
@@ -1198,13 +1288,13 @@ describe('MCP backfill de lacuna entre sincronizações (fim de semana > 20 part
     });
     const findMock = vi.fn().mockResolvedValue(staleAccount);
 
-    vi.doMock('@/providers/factory', () => ({ selectValorantProvider: () => provider }));
-    vi.doMock('@/db/repositories/accounts.repo', () => ({
+    overrideMock('@/providers/factory', () => ({ selectValorantProvider: () => provider }));
+    overrideMock('@/db/repositories/accounts.repo', () => ({
       findAccountByLookup: findMock,
       upsertAccount: vi.fn().mockResolvedValue(staleAccount),
       touchAccountManualSyncAt: vi.fn().mockResolvedValue(undefined),
     }));
-    vi.doMock('@/db/repositories/matches.repo', () => ({
+    overrideMock('@/db/repositories/matches.repo', () => ({
       getMatchPlayerStatsSince: vi
         .fn()
         .mockResolvedValue([...initialBatch, fridayAnchor, ...previousWeekMatches]),
@@ -1220,20 +1310,20 @@ describe('MCP backfill de lacuna entre sincronizações (fim de semana > 20 part
       getCompetitiveMatchesWithPartyData: vi.fn().mockResolvedValue([]),
       getCompetitiveMatchesForAnalytics: vi.fn().mockResolvedValue([]),
     }));
-    vi.doMock('@/db/repositories/mmr.repo', () => ({
+    overrideMock('@/db/repositories/mmr.repo', () => ({
       getMmrEventsByMatchIds: vi.fn().mockResolvedValue([]),
       getMmrEventsSince: vi.fn().mockResolvedValue([]),
       upsertMmrEvents: vi.fn().mockResolvedValue(undefined),
       getRecentMmrEvents: vi.fn().mockResolvedValue([]),
     }));
-    vi.doMock('@/db/repositories/locks.repo', () => ({
+    overrideMock('@/db/repositories/locks.repo', () => ({
       acquireDbSyncLock: vi.fn().mockResolvedValue(true),
       releaseDbSyncLock: vi.fn().mockResolvedValue(undefined),
       consumeDbRateLimit: vi.fn().mockResolvedValue(null),
       getDbProviderHealth: vi.fn().mockResolvedValue(null),
       upsertDbProviderHealth: vi.fn().mockResolvedValue(undefined),
     }));
-    vi.doMock('@/db/repositories/snapshots.repo', () => ({
+    overrideMock('@/db/repositories/snapshots.repo', () => ({
       upsertDailySnapshot: vi.fn().mockResolvedValue(undefined),
     }));
 
@@ -1330,13 +1420,13 @@ describe('MCP backfill de lacuna entre sincronizações (fim de semana > 20 part
       lastSyncedAt: new Date('2026-12-19T23:00:00.000Z'),
     });
 
-    vi.doMock('@/providers/factory', () => ({ selectValorantProvider: () => provider }));
-    vi.doMock('@/db/repositories/accounts.repo', () => ({
+    overrideMock('@/providers/factory', () => ({ selectValorantProvider: () => provider }));
+    overrideMock('@/db/repositories/accounts.repo', () => ({
       findAccountByLookup: vi.fn().mockResolvedValue(staleAccount),
       upsertAccount: vi.fn().mockResolvedValue(staleAccount),
       touchAccountManualSyncAt: vi.fn().mockResolvedValue(undefined),
     }));
-    vi.doMock('@/db/repositories/matches.repo', () => ({
+    overrideMock('@/db/repositories/matches.repo', () => ({
       getMatchPlayerStatsSince: vi.fn().mockResolvedValue([...initialBatch, fridayAnchor]),
       getLatestCompetitiveMatch: vi.fn().mockResolvedValue({
         matchId: fridayAnchor.matchId,
@@ -1350,20 +1440,20 @@ describe('MCP backfill de lacuna entre sincronizações (fim de semana > 20 part
       getCompetitiveMatchesWithPartyData: vi.fn().mockResolvedValue([]),
       getCompetitiveMatchesForAnalytics: vi.fn().mockResolvedValue([]),
     }));
-    vi.doMock('@/db/repositories/mmr.repo', () => ({
+    overrideMock('@/db/repositories/mmr.repo', () => ({
       getMmrEventsByMatchIds: vi.fn().mockResolvedValue([]),
       getMmrEventsSince: vi.fn().mockResolvedValue([]),
       upsertMmrEvents: vi.fn().mockResolvedValue(undefined),
       getRecentMmrEvents: vi.fn().mockResolvedValue([]),
     }));
-    vi.doMock('@/db/repositories/locks.repo', () => ({
+    overrideMock('@/db/repositories/locks.repo', () => ({
       acquireDbSyncLock: vi.fn().mockResolvedValue(true),
       releaseDbSyncLock: vi.fn().mockResolvedValue(undefined),
       consumeDbRateLimit: vi.fn().mockResolvedValue(null),
       getDbProviderHealth: vi.fn().mockResolvedValue(null),
       upsertDbProviderHealth: vi.fn().mockResolvedValue(undefined),
     }));
-    vi.doMock('@/db/repositories/snapshots.repo', () => ({
+    overrideMock('@/db/repositories/snapshots.repo', () => ({
       upsertDailySnapshot: vi.fn().mockResolvedValue(undefined),
     }));
 
@@ -1430,13 +1520,13 @@ describe('MCP backfill de lacuna entre sincronizações (fim de semana > 20 part
       lastSyncedAt: new Date('2026-12-19T23:00:00.000Z'),
     });
 
-    vi.doMock('@/providers/factory', () => ({ selectValorantProvider: () => provider }));
-    vi.doMock('@/db/repositories/accounts.repo', () => ({
+    overrideMock('@/providers/factory', () => ({ selectValorantProvider: () => provider }));
+    overrideMock('@/db/repositories/accounts.repo', () => ({
       findAccountByLookup: vi.fn().mockResolvedValue(staleAccount),
       upsertAccount: vi.fn().mockResolvedValue(staleAccount),
       touchAccountManualSyncAt: vi.fn().mockResolvedValue(undefined),
     }));
-    vi.doMock('@/db/repositories/matches.repo', () => ({
+    overrideMock('@/db/repositories/matches.repo', () => ({
       getMatchPlayerStatsSince: vi.fn().mockResolvedValue([...page0, ...page1, ...page2, fridayAnchor]),
       getLatestCompetitiveMatch: vi.fn().mockResolvedValue({
         matchId: fridayAnchor.matchId,
@@ -1450,20 +1540,20 @@ describe('MCP backfill de lacuna entre sincronizações (fim de semana > 20 part
       getCompetitiveMatchesWithPartyData: vi.fn().mockResolvedValue([]),
       getCompetitiveMatchesForAnalytics: vi.fn().mockResolvedValue([]),
     }));
-    vi.doMock('@/db/repositories/mmr.repo', () => ({
+    overrideMock('@/db/repositories/mmr.repo', () => ({
       getMmrEventsByMatchIds: vi.fn().mockResolvedValue([]),
       getMmrEventsSince: vi.fn().mockResolvedValue([]),
       upsertMmrEvents: vi.fn().mockResolvedValue(undefined),
       getRecentMmrEvents: vi.fn().mockResolvedValue([]),
     }));
-    vi.doMock('@/db/repositories/locks.repo', () => ({
+    overrideMock('@/db/repositories/locks.repo', () => ({
       acquireDbSyncLock: vi.fn().mockResolvedValue(true),
       releaseDbSyncLock: vi.fn().mockResolvedValue(undefined),
       consumeDbRateLimit: vi.fn().mockResolvedValue(null),
       getDbProviderHealth: vi.fn().mockResolvedValue(null),
       upsertDbProviderHealth: vi.fn().mockResolvedValue(undefined),
     }));
-    vi.doMock('@/db/repositories/snapshots.repo', () => ({
+    overrideMock('@/db/repositories/snapshots.repo', () => ({
       upsertDailySnapshot: vi.fn().mockResolvedValue(undefined),
     }));
 

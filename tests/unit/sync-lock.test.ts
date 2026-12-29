@@ -1,10 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import '@/app/api/player/[region]/[name]/[tag]/route';
+import '@/app/api/player/[region]/[name]/[tag]/sync/route';
 import { ProviderError } from '@/providers/types';
 import {
   buildSessionEntryKey,
   hasSessionEntered,
   markSessionEntered,
 } from '@/components/dashboard/session-entry';
+import { resetCircuitBreakerForTests } from '@/services/circuit-breaker.service';
+import { resetDashboardCachesForTests } from '@/services/player-dashboard.service';
+import { resetSyncStateForTests } from '@/services/player-sync.service';
+import { resetRateLimitBucketsForTests } from '@/services/rate-limit.service';
 
 const mocks = vi.hoisted(() => ({
   findAccountByLookup: vi.fn(),
@@ -127,7 +133,10 @@ function makeWorkingProvider(puuid = 'puuid-cold-1', gameName = 'ColdPlayer', ta
 beforeEach(() => {
   vi.useFakeTimers();
   vi.setSystemTime(new Date('2026-12-23T15:00:00.000Z'));
-  vi.resetModules();
+  resetDashboardCachesForTests();
+  resetSyncStateForTests();
+  resetRateLimitBucketsForTests();
+  resetCircuitBreakerForTests();
   vi.clearAllMocks();
   mocks.getRecentMmrEvents.mockResolvedValue([]);
   mocks.getMmrEventsSince.mockResolvedValue([]);

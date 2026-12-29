@@ -1,5 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { extractClientIp } from '@/services/rate-limit.service';
+import { MockValorantProvider } from '@/providers/mock/provider';
+import {
+  forceSyncPlayerDashboard,
+  getPlayerDashboard,
+  resetDashboardCachesForTests,
+} from '@/services/player-dashboard.service';
+import { resetSyncStateForTests } from '@/services/player-sync.service';
+import { extractClientIp, resetRateLimitBucketsForTests } from '@/services/rate-limit.service';
+
+const providerState = vi.hoisted(() => ({ current: null as MockValorantProvider | null }));
+
+vi.mock('@/providers/factory', () => ({
+  selectValorantProvider: () => providerState.current!,
+}));
 
 describe('extractClientIp', () => {
   it('prefers platform headers and never trusts the client-controlled left side of x-forwarded-for', () => {
@@ -15,20 +28,19 @@ describe('cold miss limit', () => {
   beforeEach(() => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-12-22T15:00:05Z'));
-    vi.resetModules();
+    providerState.current = new MockValorantProvider();
+    resetRateLimitBucketsForTests();
+    resetDashboardCachesForTests();
+    resetSyncStateForTests();
   });
   afterEach(() => {
     vi.useRealTimers();
-    vi.doUnmock('@/providers/factory');
+    resetRateLimitBucketsForTests();
+    resetDashboardCachesForTests();
+    resetSyncStateForTests();
   });
 
   it('allows 10 cold misses per minute per IP; cached hits do not consume', async () => {
-    const { MockValorantProvider } = await import('@/providers/mock/provider');
-    const provider = new MockValorantProvider();
-    vi.doMock('@/providers/factory', () => ({
-      selectValorantProvider: () => provider,
-    }));
-    const { getPlayerDashboard, forceSyncPlayerDashboard } = await import('@/services/player-dashboard.service');
     const get = (name: string, clientIp = '9.9.9.9') =>
       getPlayerDashboard({ region: 'br', name, tag: 'BR1', timezone: 'America/Sao_Paulo', queue: 'competitive', limit: 20, clientIp });
 
