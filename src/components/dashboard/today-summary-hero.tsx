@@ -90,7 +90,7 @@ export function TodaySummaryHero({
             <button
               type="button"
               onClick={() => setShareOpen(true)}
-              className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-white/10 bg-white/[0.05] px-2.5 py-1 text-xs font-medium text-slate-200 transition-colors hover:border-white/20 hover:bg-white/[0.1] hover:text-white"
+              className="inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-md border border-white/10 bg-white/[0.05] px-3 text-xs font-medium text-slate-200 transition-colors hover:border-white/20 hover:bg-white/[0.1] hover:text-white focus-visible:outline-2 focus-visible:outline-[#FF4655] sm:min-h-9"
             >
               <Share2 className="h-3.5 w-3.5" />
               Compartilhar

@@ -14,16 +14,18 @@ export function RankProgressCard({
   rank,
   today,
   rrHistory,
+  className,
 }: {
   puuid: string;
   rank: RankSummary;
   today: TodaySummary;
   rrHistory: RrHistoryPoint[];
+  className?: string;
 }) {
   const tierMeta = getTierMeta(rank.currentTierId, rank.currentTierName);
 
   return (
-    <KiboCard className="flex flex-col justify-between p-5 sm:p-6">
+    <KiboCard className={cn('flex flex-col justify-between p-5 sm:p-6', className)}>
       <div className="space-y-4">
         <div className="flex items-center justify-between gap-2">
           <span className="text-xs font-bold uppercase tracking-widest text-slate-400">

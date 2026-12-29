@@ -4,7 +4,7 @@ import Link from 'next/link';
 export function SiteHeader() {
   return (
     <header className="sticky top-0 z-40 border-b border-white/[0.07] bg-[#0B0E13]/85 backdrop-blur-md">
-      <div className="mx-auto flex h-15 max-w-6xl items-center justify-between px-4 sm:px-6">
+      <div className="mx-auto flex h-15 max-w-[1640px] items-center justify-between px-4 sm:px-6 2xl:px-8">
         <Link href="/" className="group flex min-h-11 items-center gap-2.5">
           <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#FF4655] text-white shadow-md shadow-[#FF4655]/25 transition-transform group-hover:scale-105">
             <Crosshair className="h-4.5 w-4.5" />

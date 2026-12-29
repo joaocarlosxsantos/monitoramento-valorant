@@ -4,14 +4,16 @@ import { AlertTriangle, Crosshair, Info, Swords } from 'lucide-react';
 import { KiboCard, KiboKpiTile } from '@/components/ui/kibo-primitives';
 import { AnimatedProgressBar } from '@/components/ui/motion-primitives';
 import type { RoundStatsSummary } from '@/domain/types';
-import { formatDecimal, formatPercent } from '@/lib/format';
+import { cn, formatDecimal, formatPercent } from '@/lib/format';
 
 export function RoundStatsSection({
   roundStats,
   analyticsFallback = false,
+  variant = 'default',
 }: {
   roundStats: RoundStatsSummary;
   analyticsFallback?: boolean;
+  variant?: 'default' | 'sidebar';
 }) {
   const maxWeaponKills = roundStats.topWeapons[0]?.kills ?? 0;
 
@@ -55,7 +57,12 @@ export function RoundStatsSection({
         </div>
       ) : (
         <div className="space-y-4 p-4 sm:p-5">
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div
+            className={cn(
+              'grid grid-cols-1 gap-3 sm:grid-cols-2',
+              variant === 'sidebar' ? 'xl:grid-cols-2' : 'lg:grid-cols-4',
+            )}
+          >
             <KiboKpiTile
               label="KAST%"
               value={formatPercent(roundStats.kastPct)}

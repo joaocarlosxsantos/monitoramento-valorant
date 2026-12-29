@@ -1,9 +1,19 @@
 'use client';
 
 import { Users } from 'lucide-react';
+import { useState } from 'react';
 import { KiboBadge, KiboCard } from '@/components/ui/kibo-primitives';
 import type { PartyGroupStat, PartyStatsSummary } from '@/domain/types';
 import { cn, formatPercent } from '@/lib/format';
+
+export type PartyTabId = 'duos' | 'trios' | 'squads';
+
+export function getInitialPartyTab(partyStats: PartyStatsSummary): PartyTabId {
+  if (partyStats.duos.length > 0) return 'duos';
+  if (partyStats.trios.length > 0) return 'trios';
+  if (partyStats.squads.length > 0) return 'squads';
+  return 'duos';
+}
 
 function formatRiotId(name: string, tag: string): string {
   return tag ? `${name}#${tag}` : name;
@@ -108,11 +118,54 @@ function PartyCategoryColumn({
   );
 }
 
-export function PartyStatsSection({ partyStats }: { partyStats: PartyStatsSummary }) {
+export function PartyStatsSection({
+  partyStats,
+  variant = 'default',
+}: {
+  partyStats: PartyStatsSummary;
+  variant?: 'default' | 'sidebar';
+}) {
+  const [activeCategory, setActiveCategory] = useState<PartyTabId>(() =>
+    getInitialPartyTab(partyStats),
+  );
   const hasAnyGroup =
     partyStats.duos.length > 0 ||
     partyStats.trios.length > 0 ||
     partyStats.squads.length > 0;
+
+  const duosCategory = {
+    id: 'duos' as const,
+    label: 'Duos',
+    title: 'Duos',
+    emptyLabel: 'Nenhuma partida em duo.',
+    groups: partyStats.duos,
+  };
+  const categories: Array<{
+    id: PartyTabId;
+    label: string;
+    title: string;
+    emptyLabel: string;
+    groups: PartyGroupStat[];
+  }> = [
+    duosCategory,
+    {
+      id: 'trios',
+      label: 'Trios',
+      title: 'Trios',
+      emptyLabel: 'Nenhuma partida em trio.',
+      groups: partyStats.trios,
+    },
+    {
+      id: 'squads',
+      label: 'Squads',
+      title: 'Squads (4+)',
+      emptyLabel: 'Nenhuma partida em squad.',
+      groups: partyStats.squads,
+    },
+  ];
+
+  const activeCategoryData =
+    categories.find((cat) => cat.id === activeCategory) ?? duosCategory;
 
   return (
     <KiboCard className="overflow-hidden">
@@ -149,23 +202,74 @@ export function PartyStatsSection({ partyStats }: { partyStats: PartyStatsSummar
             solo.
           </p>
         </div>
+      ) : variant === 'sidebar' ? (
+        <>
+          {/* Layout 1-coluna (<1280px): mantém 3 colunas em md+ */}
+          <div className="grid grid-cols-1 gap-4 p-4 sm:p-5 md:grid-cols-3 xl:hidden">
+            {categories.map((cat) => (
+              <PartyCategoryColumn
+                key={cat.id}
+                title={cat.title}
+                emptyLabel={cat.emptyLabel}
+                groups={cat.groups}
+              />
+            ))}
+          </div>
+
+          {/* Lateral direita (>=1280px): abas compactas com largura cheia */}
+          <div className="hidden space-y-3 p-4 xl:block">
+            <div
+              role="tablist"
+              aria-label="Categorias de grupo"
+              className="grid grid-cols-3 gap-1 rounded-lg border border-white/[0.08] bg-[#0F141D] p-1"
+            >
+              {categories.map((cat) => {
+                const isActive = cat.id === activeCategoryData.id;
+                return (
+                  <button
+                    key={cat.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={isActive}
+                    onClick={() => setActiveCategory(cat.id)}
+                    className={cn(
+                      'inline-flex min-h-11 cursor-pointer items-center justify-center gap-1 rounded-md px-2 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-[#FF4655]',
+                      isActive
+                        ? 'bg-[#FF4655] text-white shadow-sm shadow-[#FF4655]/30'
+                        : 'text-slate-400 hover:bg-white/[0.05] hover:text-slate-100',
+                    )}
+                  >
+                    <span>{cat.label}</span>
+                    <span
+                      className={cn(
+                        'font-mono text-[11px] tabular-nums',
+                        isActive ? 'text-white/90' : 'text-slate-400',
+                      )}
+                    >
+                      ({cat.groups.length})
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <PartyCategoryColumn
+              title={activeCategoryData.title}
+              emptyLabel={activeCategoryData.emptyLabel}
+              groups={activeCategoryData.groups}
+            />
+          </div>
+        </>
       ) : (
         <div className="grid grid-cols-1 gap-4 p-4 sm:p-5 lg:grid-cols-3">
-          <PartyCategoryColumn
-            title="Duos"
-            emptyLabel="Nenhuma partida em duo."
-            groups={partyStats.duos}
-          />
-          <PartyCategoryColumn
-            title="Trios"
-            emptyLabel="Nenhuma partida em trio."
-            groups={partyStats.trios}
-          />
-          <PartyCategoryColumn
-            title="Squads (4+)"
-            emptyLabel="Nenhuma partida em squad."
-            groups={partyStats.squads}
-          />
+          {categories.map((cat) => (
+            <PartyCategoryColumn
+              key={cat.id}
+              title={cat.title}
+              emptyLabel={cat.emptyLabel}
+              groups={cat.groups}
+            />
+          ))}
         </div>
       )}
     </KiboCard>
