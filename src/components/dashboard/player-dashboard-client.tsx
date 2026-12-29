@@ -361,17 +361,17 @@ export function PlayerDashboardClient({
     return (
       <div className="mx-auto max-w-[1640px] space-y-5 px-4 py-6 sm:px-6 sm:py-8 2xl:px-8">
         <KiboSkeleton className="h-24 w-full" />
-        <KiboSkeleton className="hidden h-12 w-full lg:max-[1439px]:block" />
-        <div className="grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,1fr)_340px] min-[1440px]:grid-cols-[208px_minmax(0,1fr)_340px] 2xl:grid-cols-[228px_minmax(0,1fr)_380px] 2xl:gap-6">
-          <KiboSkeleton className="hidden h-96 min-[1440px]:col-start-1 min-[1440px]:row-start-1 min-[1440px]:row-span-2 min-[1440px]:block" />
-          <KiboSkeleton className="h-80 xl:col-start-1 xl:row-start-1 min-[1440px]:col-start-2" />
-          <KiboSkeleton className="h-80 xl:col-start-2 xl:row-start-1 min-[1440px]:col-start-3" />
-          <div className="space-y-5 xl:col-start-1 xl:row-start-2 min-[1440px]:col-start-2">
+        <KiboSkeleton className="hidden h-12 w-full lg:block wide:hidden" />
+        <div className="grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,1fr)_340px] wide:grid-cols-[208px_minmax(0,1fr)_340px] 2xl:grid-cols-[228px_minmax(0,1fr)_380px] 2xl:gap-6">
+          <KiboSkeleton className="hidden h-96 wide:col-start-1 wide:row-start-1 wide:row-span-2 wide:block" />
+          <KiboSkeleton className="h-80 xl:col-start-1 xl:row-start-1 wide:col-start-2" />
+          <KiboSkeleton className="h-80 xl:col-start-2 xl:row-start-1 wide:col-start-3" />
+          <div className="space-y-5 xl:col-start-1 xl:row-start-2 wide:col-start-2">
             <KiboSkeleton className="h-28 w-full" />
             <KiboSkeleton className="h-72 w-full" />
             <KiboSkeleton className="h-96 w-full" />
           </div>
-          <div className="space-y-5 xl:col-start-2 xl:row-start-2 min-[1440px]:col-start-3">
+          <div className="space-y-5 xl:col-start-2 xl:row-start-2 wide:col-start-3">
             <KiboSkeleton className="h-56 w-full" />
             <KiboSkeleton className="h-72 w-full" />
           </div>
@@ -448,15 +448,15 @@ export function PlayerDashboardClient({
       {/* Barra Horizontal Sticky de Âncoras (1024px–1439px) */}
       <DashboardQuickNavBar
         today={data.todaySummary}
-        className="hidden lg:max-[1439px]:flex"
+        className="hidden lg:flex wide:hidden"
       />
 
       {/* Shell Widescreen (1 col <1280px | 2 cols 1280–1439px | 3 zonas >=1440px) */}
-      <div className="grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,1fr)_340px] min-[1440px]:grid-cols-[208px_minmax(0,1fr)_340px] 2xl:grid-cols-[228px_minmax(0,1fr)_380px] 2xl:gap-6">
+      <div className="grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,1fr)_340px] wide:grid-cols-[208px_minmax(0,1fr)_340px] 2xl:grid-cols-[228px_minmax(0,1fr)_380px] 2xl:gap-6">
         {/* ZONA 1 — Rail Esquerdo FIXO (>= 1440px) */}
         <aside
           aria-label="Navegação rápida e resumo do perfil"
-          className="hidden min-[1440px]:col-start-1 min-[1440px]:row-start-1 min-[1440px]:row-span-2 min-[1440px]:block"
+          className="hidden wide:col-start-1 wide:row-start-1 wide:row-span-2 wide:block"
         >
           <div className="sticky top-20 max-h-[calc(100dvh-6rem)] space-y-3 overflow-y-auto">
             <DashboardLeftRail
@@ -473,7 +473,7 @@ export function PlayerDashboardClient({
         {/* ZONA 2A — Row 1 Centro: Hero de Hoje (Protagonista) */}
         <section
           id="resumo-hoje"
-          className="min-w-0 scroll-mt-24 lg:scroll-mt-32 xl:col-start-1 xl:row-start-1 min-[1440px]:col-start-2 min-[1440px]:row-start-1 min-[1440px]:scroll-mt-20"
+          className="min-w-0 scroll-mt-24 lg:scroll-mt-32 xl:col-start-1 xl:row-start-1 wide:col-start-2 wide:row-start-1 wide:scroll-mt-20"
         >
           <TodaySummaryHero
             account={data.account}
@@ -490,7 +490,7 @@ export function PlayerDashboardClient({
         {/* ZONA 3A — Row 1 Direita: Elo Atual + Meta (instância única no DOM) */}
         <section
           id="elo-meta"
-          className="min-w-0 scroll-mt-24 lg:scroll-mt-32 xl:col-start-2 xl:row-start-1 min-[1440px]:col-start-3 min-[1440px]:row-start-1 min-[1440px]:scroll-mt-20"
+          className="min-w-0 scroll-mt-24 lg:scroll-mt-32 xl:col-start-2 xl:row-start-1 wide:col-start-3 wide:row-start-1 wide:scroll-mt-20"
         >
           <RankProgressCard
             puuid={data.account.puuid}
@@ -502,24 +502,24 @@ export function PlayerDashboardClient({
         </section>
 
         {/* ZONA 2B — Row 2 Centro: Fluxo Principal Rolante */}
-        <div className="min-w-0 space-y-5 xl:col-start-1 xl:row-start-2 min-[1440px]:col-start-2 min-[1440px]:row-start-2">
+        <div className="min-w-0 space-y-5 xl:col-start-1 xl:row-start-2 wide:col-start-2 wide:row-start-2">
           <section
             id="timeline-7d"
-            className="scroll-mt-24 lg:scroll-mt-32 min-[1440px]:scroll-mt-20"
+            className="scroll-mt-24 lg:scroll-mt-32 wide:scroll-mt-20"
           >
             <RrDailyTimelineCard timeline={data.rrTimeline} />
           </section>
 
           <section
             id="visao-geral"
-            className="scroll-mt-24 lg:scroll-mt-32 min-[1440px]:scroll-mt-20"
+            className="scroll-mt-24 lg:scroll-mt-32 wide:scroll-mt-20"
           >
             <OverviewKpiGrid overview={data.overview} rank={data.rank} />
           </section>
 
           <section
             id="evolucao-rr"
-            className="scroll-mt-24 lg:scroll-mt-32 min-[1440px]:scroll-mt-20"
+            className="scroll-mt-24 lg:scroll-mt-32 wide:scroll-mt-20"
           >
             <RrEvolutionChart history={data.rrHistory} />
           </section>
@@ -527,7 +527,7 @@ export function PlayerDashboardClient({
           <section
             id="historico"
             ref={tabsRef}
-            className="scroll-mt-24 space-y-4 pt-1 lg:scroll-mt-32 min-[1440px]:scroll-mt-20"
+            className="scroll-mt-24 space-y-4 pt-1 lg:scroll-mt-32 wide:scroll-mt-20"
           >
             <KiboTabs<TabId>
               activeTab={activeTab}
@@ -586,11 +586,11 @@ export function PlayerDashboardClient({
         {/* ZONA 3B — Row 2 Direita: Lateral Analítica ROLANTE */}
         <aside
           aria-label="Análises complementares"
-          className="min-w-0 space-y-5 xl:col-start-2 xl:row-start-2 min-[1440px]:col-start-3 min-[1440px]:row-start-2"
+          className="min-w-0 space-y-5 xl:col-start-2 xl:row-start-2 wide:col-start-3 wide:row-start-2"
         >
           <section
             id="recordes"
-            className="scroll-mt-24 lg:scroll-mt-32 min-[1440px]:scroll-mt-20"
+            className="scroll-mt-24 lg:scroll-mt-32 wide:scroll-mt-20"
           >
             <PersonalRecordsBlock
               personalRecords={data.personalRecords}
@@ -601,7 +601,7 @@ export function PlayerDashboardClient({
 
           <section
             id="rounds"
-            className="scroll-mt-24 lg:scroll-mt-32 min-[1440px]:scroll-mt-20"
+            className="scroll-mt-24 lg:scroll-mt-32 wide:scroll-mt-20"
           >
             <RoundStatsSection
               roundStats={data.roundStats}
@@ -612,14 +612,14 @@ export function PlayerDashboardClient({
 
           <section
             id="duos"
-            className="scroll-mt-24 lg:scroll-mt-32 min-[1440px]:scroll-mt-20"
+            className="scroll-mt-24 lg:scroll-mt-32 wide:scroll-mt-20"
           >
             <PartyStatsSection partyStats={data.partyStats} variant="sidebar" />
           </section>
 
           <section
             id="horarios"
-            className="scroll-mt-24 lg:scroll-mt-32 min-[1440px]:scroll-mt-20"
+            className="scroll-mt-24 lg:scroll-mt-32 wide:scroll-mt-20"
           >
             <TimePerformanceSection
               timePerformance={data.timePerformance}

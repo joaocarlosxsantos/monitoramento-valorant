@@ -1,7 +1,7 @@
 'use client';
 
 import { AlertTriangle, CalendarDays, Clock } from 'lucide-react';
-import { useState } from 'react';
+import { useRef, useState, type KeyboardEvent } from 'react';
 import { KiboBadge, KiboCard } from '@/components/ui/kibo-primitives';
 import { AnimatedProgressBar } from '@/components/ui/motion-primitives';
 import type { TimeBucketStat, TimePerformanceSummary } from '@/domain/types';
@@ -144,7 +144,34 @@ export function TimePerformanceSection({
   variant?: 'default' | 'sidebar';
 }) {
   const [activeView, setActiveView] = useState<TimePerformanceView>('period');
+  const periodTabRef = useRef<HTMLButtonElement | null>(null);
+  const weekdayTabRef = useRef<HTMLButtonElement | null>(null);
   const hasHighlights = Boolean(timePerformance.bestPeriod || timePerformance.bestWeekday);
+
+  function handleViewTabKeyDown(event: KeyboardEvent<HTMLButtonElement>) {
+    if (
+      event.key === 'ArrowRight' ||
+      event.key === 'ArrowLeft' ||
+      event.key === 'Home' ||
+      event.key === 'End'
+    ) {
+      event.preventDefault();
+      let nextView: TimePerformanceView;
+      if (event.key === 'Home') {
+        nextView = 'period';
+      } else if (event.key === 'End') {
+        nextView = 'weekday';
+      } else {
+        nextView = activeView === 'period' ? 'weekday' : 'period';
+      }
+      setActiveView(nextView);
+      if (nextView === 'period') {
+        periodTabRef.current?.focus();
+      } else {
+        weekdayTabRef.current?.focus();
+      }
+    }
+  }
 
   return (
     <KiboCard className="overflow-hidden">
@@ -230,28 +257,38 @@ export function TimePerformanceSection({
               className="grid grid-cols-2 gap-1 rounded-lg border border-white/[0.08] bg-[#0F141D] p-1"
             >
               <button
+                ref={periodTabRef}
+                id="time-perf-tab-period"
                 type="button"
                 role="tab"
+                tabIndex={activeView === 'period' ? 0 : -1}
                 aria-selected={activeView === 'period'}
+                aria-controls="time-perf-panel-period"
                 onClick={() => setActiveView('period')}
+                onKeyDown={handleViewTabKeyDown}
                 className={cn(
                   'inline-flex min-h-11 cursor-pointer items-center justify-center rounded-md px-2.5 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-[#FF4655]',
                   activeView === 'period'
-                    ? 'bg-[#FF4655] text-white shadow-sm shadow-[#FF4655]/30'
+                    ? 'bg-[#D62839] text-white shadow-sm shadow-[#D62839]/30'
                     : 'text-slate-400 hover:bg-white/[0.05] hover:text-slate-100',
                 )}
               >
                 Período do Dia
               </button>
               <button
+                ref={weekdayTabRef}
+                id="time-perf-tab-weekday"
                 type="button"
                 role="tab"
+                tabIndex={activeView === 'weekday' ? 0 : -1}
                 aria-selected={activeView === 'weekday'}
+                aria-controls="time-perf-panel-weekday"
                 onClick={() => setActiveView('weekday')}
+                onKeyDown={handleViewTabKeyDown}
                 className={cn(
                   'inline-flex min-h-11 cursor-pointer items-center justify-center rounded-md px-2.5 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-[#FF4655]',
                   activeView === 'weekday'
-                    ? 'bg-[#FF4655] text-white shadow-sm shadow-[#FF4655]/30'
+                    ? 'bg-[#D62839] text-white shadow-sm shadow-[#D62839]/30'
                     : 'text-slate-400 hover:bg-white/[0.05] hover:text-slate-100',
                 )}
               >
@@ -260,21 +297,33 @@ export function TimePerformanceSection({
             </div>
 
             {activeView === 'period' ? (
-              <BucketColumn
-                title="Por Período do Dia"
-                icon={<Clock className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden="true" />}
-                buckets={timePerformance.periods}
-                bestId={timePerformance.bestPeriod?.id ?? null}
-                worstId={timePerformance.worstPeriod?.id ?? null}
-              />
+              <div
+                id="time-perf-panel-period"
+                role="tabpanel"
+                aria-labelledby="time-perf-tab-period"
+              >
+                <BucketColumn
+                  title="Por Período do Dia"
+                  icon={<Clock className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden="true" />}
+                  buckets={timePerformance.periods}
+                  bestId={timePerformance.bestPeriod?.id ?? null}
+                  worstId={timePerformance.worstPeriod?.id ?? null}
+                />
+              </div>
             ) : (
-              <BucketColumn
-                title="Por Dia da Semana"
-                icon={<CalendarDays className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden="true" />}
-                buckets={timePerformance.weekdays}
-                bestId={timePerformance.bestWeekday?.id ?? null}
-                worstId={timePerformance.worstWeekday?.id ?? null}
-              />
+              <div
+                id="time-perf-panel-weekday"
+                role="tabpanel"
+                aria-labelledby="time-perf-tab-weekday"
+              >
+                <BucketColumn
+                  title="Por Dia da Semana"
+                  icon={<CalendarDays className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden="true" />}
+                  buckets={timePerformance.weekdays}
+                  bestId={timePerformance.bestWeekday?.id ?? null}
+                  worstId={timePerformance.worstWeekday?.id ?? null}
+                />
+              </div>
             )}
           </div>
         </>

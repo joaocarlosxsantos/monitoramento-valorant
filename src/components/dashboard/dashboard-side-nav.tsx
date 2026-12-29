@@ -11,7 +11,14 @@ import {
   Trophy,
   Users,
 } from 'lucide-react';
-import { useEffect, useState, type ComponentType, type MouseEvent } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ComponentType,
+  type MouseEvent,
+} from 'react';
 import { KiboBadge } from '@/components/ui/kibo-primitives';
 import { RankIcon } from '@/components/ui/rank-icon';
 import type { AccountProfile, RankSummary, TodaySummary } from '@/domain/types';
@@ -62,11 +69,58 @@ export function scrollToDashboardSection(sectionId: string): void {
   });
 }
 
-export function useActiveDashboardSection(sectionIds: readonly string[]): {
+export interface SectionCandidate {
+  id: string;
+  top: number;
+}
+
+export function pickClosestSectionId(
+  candidates: readonly SectionCandidate[],
+  stickyOffset: number,
+  preferredId?: string | null,
+): string | null {
+  if (candidates.length === 0) return null;
+
+  let best = candidates[0]!;
+  let bestDistance = Math.abs(best.top - stickyOffset);
+
+  for (let i = 1; i < candidates.length; i++) {
+    const candidate = candidates[i]!;
+    const distance = Math.abs(candidate.top - stickyOffset);
+    if (distance < bestDistance - 1) {
+      best = candidate;
+      bestDistance = distance;
+    } else if (
+      Math.abs(distance - bestDistance) <= 1 &&
+      preferredId &&
+      candidate.id === preferredId
+    ) {
+      best = candidate;
+      bestDistance = distance;
+    }
+  }
+
+  return best.id;
+}
+
+const CLICK_LOCK_DURATION_MS = 750;
+
+export function useActiveDashboardSection(
+  sectionIds: readonly string[],
+  stickyOffset = 80,
+): {
   activeId: string;
-  setActiveId: (id: string) => void;
+  selectSection: (id: string) => void;
 } {
   const [activeId, setActiveId] = useState<string>(sectionIds[0] ?? 'resumo-hoje');
+  const lockUntilRef = useRef<number>(0);
+  const preferredIdRef = useRef<string | null>(null);
+
+  const selectSection = useCallback((id: string) => {
+    preferredIdRef.current = id;
+    lockUntilRef.current = Date.now() + CLICK_LOCK_DURATION_MS;
+    setActiveId(id);
+  }, []);
 
   useEffect(() => {
     if (
@@ -85,6 +139,13 @@ export function useActiveDashboardSection(sectionIds: readonly string[]): {
 
     const visibleIds = new Set<string>();
 
+    const clearLockOnManualInput = () => {
+      lockUntilRef.current = 0;
+    };
+
+    window.addEventListener('wheel', clearLockOnManualInput, { passive: true });
+    window.addEventListener('touchstart', clearLockOnManualInput, { passive: true });
+
     const observer = new IntersectionObserver(
       (entries) => {
         for (const entry of entries) {
@@ -95,10 +156,24 @@ export function useActiveDashboardSection(sectionIds: readonly string[]): {
           }
         }
 
+        if (Date.now() < lockUntilRef.current) {
+          return;
+        }
+
         if (visibleIds.size > 0) {
-          const firstVisible = sectionIds.find((id) => visibleIds.has(id));
-          if (firstVisible) {
-            setActiveId(firstVisible);
+          const candidates: SectionCandidate[] = [];
+          for (const el of elements) {
+            if (visibleIds.has(el.id)) {
+              candidates.push({ id: el.id, top: el.getBoundingClientRect().top });
+            }
+          }
+          const closest = pickClosestSectionId(
+            candidates,
+            stickyOffset,
+            preferredIdRef.current,
+          );
+          if (closest) {
+            setActiveId(closest);
           }
         }
       },
@@ -112,10 +187,14 @@ export function useActiveDashboardSection(sectionIds: readonly string[]): {
       observer.observe(el);
     }
 
-    return () => observer.disconnect();
-  }, [sectionIds]);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('wheel', clearLockOnManualInput);
+      window.removeEventListener('touchstart', clearLockOnManualInput);
+    };
+  }, [sectionIds, stickyOffset]);
 
-  return { activeId, setActiveId };
+  return { activeId, selectSection };
 }
 
 function getTodayRrToneClass(rrNet: number, matchesCount: number): string {
@@ -146,19 +225,19 @@ export function DashboardLeftRail({
   cooldownSec?: number;
   onSync: () => void;
 }) {
-  const { activeId, setActiveId } = useActiveDashboardSection(LEFT_RAIL_IDS);
+  const { activeId, selectSection } = useActiveDashboardSection(LEFT_RAIL_IDS, 80);
   const syncDisabled = isSyncing || cooldownSec > 0;
 
   function handleNavClick(event: MouseEvent<HTMLAnchorElement>, sectionId: string) {
     event.preventDefault();
-    setActiveId(sectionId);
+    selectSection(sectionId);
     scrollToDashboardSection(sectionId);
   }
 
   return (
-    <div className="space-y-2.5 rounded-xl border border-white/[0.08] bg-[#0F141D]/90 p-3 shadow-lg shadow-black/20">
+    <div className="space-y-2 rounded-xl border border-white/[0.08] bg-[#0F141D]/90 p-2.5 shadow-lg shadow-black/20">
       {/* Mini-status tático */}
-      <div className="space-y-2 border-b border-white/[0.07] pb-2.5">
+      <div className="space-y-1.5 border-b border-white/[0.07] pb-2">
         <div className="flex items-center justify-between gap-1.5">
           <span
             title={`${account.gameName}#${account.tagLine}`}
@@ -204,7 +283,7 @@ export function DashboardLeftRail({
       </div>
 
       {/* Navegação por âncoras */}
-      <nav aria-label="Seções do painel" className="space-y-0.5">
+      <nav aria-label="Seções do painel" className="space-y-0">
         {LEFT_RAIL_NAV_ITEMS.map((item) => {
           const Icon = item.icon;
           const isActive = activeId === item.id;
@@ -215,7 +294,7 @@ export function DashboardLeftRail({
               aria-current={isActive ? 'location' : undefined}
               onClick={(event) => handleNavClick(event, item.id)}
               className={cn(
-                'flex min-h-11 items-center gap-2 rounded-lg border-l-2 px-2.5 py-2 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-[#FF4655]',
+                'flex min-h-10 items-center gap-2 rounded-lg border-l-2 px-2.5 py-1.5 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-[#FF4655]',
                 isActive
                   ? 'border-[#FF4655] bg-white/[0.06] text-white'
                   : 'border-transparent text-slate-400 hover:bg-white/[0.04] hover:text-slate-100',
@@ -232,16 +311,16 @@ export function DashboardLeftRail({
       </nav>
 
       {/* Ação rápida de sync */}
-      <div className="border-t border-white/[0.07] pt-2.5">
+      <div className="border-t border-white/[0.07] pt-2">
         <button
           type="button"
           disabled={syncDisabled}
           onClick={onSync}
           className={cn(
-            'inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-lg px-3 py-2 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-[#FF4655] tabular-nums',
+            'inline-flex min-h-10 w-full items-center justify-center gap-2 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-[#FF4655] tabular-nums',
             syncDisabled
               ? 'cursor-not-allowed border border-white/12 bg-white/[0.04] text-slate-300'
-              : 'cursor-pointer bg-[#FF4655] text-white hover:bg-[#ff5a68]',
+              : 'cursor-pointer bg-[#D62839] text-white hover:bg-[#e03243]',
           )}
         >
           <RefreshCw className={cn('h-3.5 w-3.5 shrink-0', isSyncing && 'animate-spin')} aria-hidden="true" />
@@ -265,11 +344,11 @@ export function DashboardQuickNavBar({
   today: TodaySummary;
   className?: string;
 }) {
-  const { activeId, setActiveId } = useActiveDashboardSection(QUICK_NAV_IDS);
+  const { activeId, selectSection } = useActiveDashboardSection(QUICK_NAV_IDS, 128);
 
   function handleNavClick(event: MouseEvent<HTMLAnchorElement>, sectionId: string) {
     event.preventDefault();
-    setActiveId(sectionId);
+    selectSection(sectionId);
     scrollToDashboardSection(sectionId);
   }
 

@@ -8,6 +8,7 @@ import {
   DashboardQuickNavBar,
   LEFT_RAIL_NAV_ITEMS,
   QUICK_NAV_ITEMS,
+  pickClosestSectionId,
   prefersReducedMotion,
 } from '@/components/dashboard/dashboard-side-nav';
 import {
@@ -357,6 +358,46 @@ describe('DashboardLeftRail and DashboardQuickNavBar', () => {
     expect(html).toContain('aria-current="location"');
   });
 
+  it('picks the closest visible section to sticky offset and breaks ties with preferredId', () => {
+    expect(pickClosestSectionId([], 80)).toBeNull();
+    expect(
+      pickClosestSectionId(
+        [
+          { id: 'timeline-7d', top: -180 },
+          { id: 'recordes', top: 82 },
+          { id: 'historico', top: 420 },
+        ],
+        80,
+      ),
+    ).toBe('recordes');
+
+    // When center and right-rail sections share the same vertical band, preferredId wins ties
+    expect(
+      pickClosestSectionId(
+        [
+          { id: 'historico', top: 80 },
+          { id: 'duos', top: 80.5 },
+        ],
+        80,
+        'duos',
+      ),
+    ).toBe('duos');
+  });
+
+  it('uses AA contrast #D62839 on enabled rail sync button', () => {
+    const html = renderToStaticMarkup(
+      React.createElement(DashboardLeftRail, {
+        account: sampleAccount,
+        rank: sampleRank,
+        today: sampleToday,
+        cooldownSec: 0,
+        onSync: () => {},
+      }),
+    );
+    expect(html).toContain('bg-[#D62839]');
+    expect(html).toContain('min-h-10');
+  });
+
   it('detects prefers-reduced-motion safely', () => {
     Reflect.deleteProperty(globalThis, 'window');
     expect(prefersReducedMotion()).toBe(false);
@@ -391,6 +432,9 @@ describe('Sidebar variants for analytical dashboard blocks', () => {
       }),
     );
     expect(html).toContain('role="tablist"');
+    expect(html).toContain('role="tabpanel"');
+    expect(html).toContain('aria-controls="party-panel-duos"');
+    expect(html).toContain('bg-[#D62839]');
     expect(html).toContain('Duos');
     expect(html).toContain('Trios');
     expect(html).toContain('Squads');
@@ -405,6 +449,9 @@ describe('Sidebar variants for analytical dashboard blocks', () => {
       }),
     );
     expect(html).toContain('role="tablist"');
+    expect(html).toContain('role="tabpanel"');
+    expect(html).toContain('aria-controls="time-perf-panel-period"');
+    expect(html).toContain('bg-[#D62839]');
     expect(html).toContain('Período do Dia');
     expect(html).toContain('Dia da Semana');
     expect(html).toContain('text-slate-400">Sem partidas');

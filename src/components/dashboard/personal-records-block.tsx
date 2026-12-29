@@ -35,7 +35,7 @@ function RecordTile({
       <div
         className={cn(
           'mt-1.5 font-mono text-xl font-bold tracking-tight tabular-nums',
-          record ? accentClass : 'text-slate-500',
+          record ? accentClass : 'text-slate-400',
         )}
       >
         {valueText}
@@ -52,7 +52,7 @@ function RecordTile({
           </span>
         </div>
       ) : (
-        <div className="mt-1 text-[11px] text-slate-500">{emptyHint}</div>
+        <div className="mt-1 text-[11px] text-slate-400">{emptyHint}</div>
       )}
     </div>
   );

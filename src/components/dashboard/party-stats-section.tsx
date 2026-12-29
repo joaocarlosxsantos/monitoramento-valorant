@@ -1,7 +1,7 @@
 'use client';
 
 import { Users } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { KiboBadge, KiboCard } from '@/components/ui/kibo-primitives';
 import type { PartyGroupStat, PartyStatsSummary } from '@/domain/types';
 import { cn, formatPercent } from '@/lib/format';
@@ -38,7 +38,7 @@ function PartyCategoryColumn({
       </div>
 
       {groups.length === 0 ? (
-        <p className="py-6 text-center text-xs text-slate-500">{emptyLabel}</p>
+        <p className="py-6 text-center text-xs text-slate-400">{emptyLabel}</p>
       ) : (
         <div className="space-y-2.5">
           {groups.map((group, idx) => {
@@ -128,6 +128,42 @@ export function PartyStatsSection({
   const [activeCategory, setActiveCategory] = useState<PartyTabId>(() =>
     getInitialPartyTab(partyStats),
   );
+  const tabRefs = useRef<Partial<Record<PartyTabId, HTMLButtonElement | null>>>({});
+
+  useEffect(() => {
+    const activeCount =
+      activeCategory === 'duos'
+        ? partyStats.duos.length
+        : activeCategory === 'trios'
+          ? partyStats.trios.length
+          : partyStats.squads.length;
+    if (activeCount === 0) {
+      const fallback = getInitialPartyTab(partyStats);
+      if (fallback !== activeCategory) {
+        setActiveCategory(fallback);
+      }
+    }
+  }, [activeCategory, partyStats]);
+
+  function handleTabKeyDown(event: KeyboardEvent<HTMLButtonElement>, currentIndex: number) {
+    let nextIndex: number | null = null;
+    if (event.key === 'ArrowRight') {
+      nextIndex = (currentIndex + 1) % categories.length;
+    } else if (event.key === 'ArrowLeft') {
+      nextIndex = (currentIndex - 1 + categories.length) % categories.length;
+    } else if (event.key === 'Home') {
+      nextIndex = 0;
+    } else if (event.key === 'End') {
+      nextIndex = categories.length - 1;
+    }
+    if (nextIndex === null) return;
+    event.preventDefault();
+    const nextTab = categories[nextIndex];
+    if (nextTab) {
+      setActiveCategory(nextTab.id);
+      tabRefs.current[nextTab.id]?.focus();
+    }
+  }
   const hasAnyGroup =
     partyStats.duos.length > 0 ||
     partyStats.trios.length > 0 ||
@@ -223,19 +259,28 @@ export function PartyStatsSection({
               aria-label="Categorias de grupo"
               className="grid grid-cols-3 gap-1 rounded-lg border border-white/[0.08] bg-[#0F141D] p-1"
             >
-              {categories.map((cat) => {
+              {categories.map((cat, idx) => {
                 const isActive = cat.id === activeCategoryData.id;
+                const tabId = `party-tab-${cat.id}`;
+                const panelId = `party-panel-${cat.id}`;
                 return (
                   <button
                     key={cat.id}
+                    ref={(el) => {
+                      tabRefs.current[cat.id] = el;
+                    }}
+                    id={tabId}
                     type="button"
                     role="tab"
+                    tabIndex={isActive ? 0 : -1}
                     aria-selected={isActive}
+                    aria-controls={panelId}
                     onClick={() => setActiveCategory(cat.id)}
+                    onKeyDown={(event) => handleTabKeyDown(event, idx)}
                     className={cn(
                       'inline-flex min-h-11 cursor-pointer items-center justify-center gap-1 rounded-md px-2 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-[#FF4655]',
                       isActive
-                        ? 'bg-[#FF4655] text-white shadow-sm shadow-[#FF4655]/30'
+                        ? 'bg-[#D62839] text-white shadow-sm shadow-[#D62839]/30'
                         : 'text-slate-400 hover:bg-white/[0.05] hover:text-slate-100',
                     )}
                   >
@@ -243,7 +288,7 @@ export function PartyStatsSection({
                     <span
                       className={cn(
                         'font-mono text-[11px] tabular-nums',
-                        isActive ? 'text-white/90' : 'text-slate-400',
+                        isActive ? 'text-white/95' : 'text-slate-400',
                       )}
                     >
                       ({cat.groups.length})
@@ -253,11 +298,17 @@ export function PartyStatsSection({
               })}
             </div>
 
-            <PartyCategoryColumn
-              title={activeCategoryData.title}
-              emptyLabel={activeCategoryData.emptyLabel}
-              groups={activeCategoryData.groups}
-            />
+            <div
+              id={`party-panel-${activeCategoryData.id}`}
+              role="tabpanel"
+              aria-labelledby={`party-tab-${activeCategoryData.id}`}
+            >
+              <PartyCategoryColumn
+                title={activeCategoryData.title}
+                emptyLabel={activeCategoryData.emptyLabel}
+                groups={activeCategoryData.groups}
+              />
+            </div>
           </div>
         </>
       ) : (

@@ -54,7 +54,7 @@ export function TodaySummaryHero({
 
   return (
     <>
-    <KiboCard className="relative overflow-hidden border-white/[0.1] p-5 sm:p-6">
+    <KiboCard className="relative h-full overflow-hidden border-white/[0.1] p-5 sm:p-6">
       {/* Subtle tactical glow */}
       <div
         aria-hidden="true"
@@ -113,10 +113,10 @@ export function TodaySummaryHero({
                 disabled={syncDisabled}
                 onClick={onSync}
                 className={cn(
-                  'inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold transition-colors tabular-nums',
+                  'inline-flex min-h-11 items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold transition-colors tabular-nums sm:min-h-9',
                   syncDisabled
                     ? 'cursor-not-allowed border border-white/15 bg-white/[0.04] text-slate-300'
-                    : 'cursor-pointer bg-[#FF4655] text-white hover:bg-[#ff5a68]',
+                    : 'cursor-pointer bg-[#D62839] text-white hover:bg-[#e03243]',
                 )}
               >
                 <RefreshCw className={cn('h-3.5 w-3.5', isSyncing && 'animate-spin')} />
@@ -129,7 +129,7 @@ export function TodaySummaryHero({
               <button
                 type="button"
                 onClick={onJumpToHistory}
-                className="inline-flex cursor-pointer items-center rounded-lg border border-white/10 bg-white/[0.04] px-4 py-2 text-xs font-semibold text-slate-200 transition-colors hover:bg-white/[0.08]"
+                className="inline-flex min-h-11 cursor-pointer items-center rounded-lg border border-white/10 bg-white/[0.04] px-4 py-2 text-xs font-semibold text-slate-200 transition-colors hover:bg-white/[0.08] sm:min-h-9"
               >
                 Ver histórico recente
               </button>
