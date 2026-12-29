@@ -2,7 +2,11 @@ import { after, NextResponse } from 'next/server';
 import { PlayerPathParamsSchema, PlayerQuerySchema } from '@/domain/validators';
 import { AppError, toApiErrorResponse } from '@/lib/errors';
 import { getPlayerDashboard } from '@/services/player-dashboard.service';
-import { enforceRateLimit, extractClientIp } from '@/services/rate-limit.service';
+import {
+  enforceRateLimit,
+  extractClientIp,
+  runWithHenrikQuotaContext,
+} from '@/services/rate-limit.service';
 
 export const dynamic = 'force-dynamic';
 
@@ -52,21 +56,27 @@ export async function GET(
       throw new AppError('VALIDATION_ERROR', firstMsg, 400);
     }
 
-    const result = await getPlayerDashboard({
-      region: parsedParams.data.region,
-      name: parsedParams.data.name,
-      tag: parsedParams.data.tag,
-      timezone: parsedQuery.data.tz,
-      queue: parsedQuery.data.queue,
-      limit: parsedQuery.data.limit,
-      clientIp: ip,
-      allowRevalidate: parsedQuery.data.entry === '1',
-    });
+    const result = await runWithHenrikQuotaContext(
+      { clientIp: ip, category: 'profile' },
+      () =>
+        getPlayerDashboard({
+          region: parsedParams.data.region,
+          name: parsedParams.data.name,
+          tag: parsedParams.data.tag,
+          timezone: parsedQuery.data.tz,
+          queue: parsedQuery.data.queue,
+          limit: parsedQuery.data.limit,
+          clientIp: ip,
+          allowRevalidate: parsedQuery.data.entry === '1',
+        }),
+    );
 
     if (result.revalidate) {
       const revalidateFn = result.revalidate;
       try {
-        after(() => revalidateFn());
+        after(() =>
+          runWithHenrikQuotaContext({ clientIp: ip, category: 'profile' }, () => revalidateFn()),
+        );
       } catch {
         // Fallback outside Next request lifecycle (e.g. unit tests)
       }

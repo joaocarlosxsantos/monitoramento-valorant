@@ -2,7 +2,11 @@ import { NextResponse } from 'next/server';
 import { MatchDetailPathParamsSchema } from '@/domain/validators';
 import { AppError, toApiErrorResponse } from '@/lib/errors';
 import { getMatchDetail, isCompleteMatchDetail } from '@/services/match-detail.service';
-import { enforceRateLimit, extractClientIp } from '@/services/rate-limit.service';
+import {
+  enforceRateLimit,
+  extractClientIp,
+  runWithHenrikQuotaContext,
+} from '@/services/rate-limit.service';
 
 export const dynamic = 'force-dynamic';
 
@@ -39,10 +43,14 @@ export async function GET(
       throw new AppError('VALIDATION_ERROR', firstMsg, 400);
     }
 
-    const detail = await getMatchDetail({
-      region: parsedParams.data.region,
-      matchId: parsedParams.data.matchId,
-    });
+    const detail = await runWithHenrikQuotaContext(
+      { clientIp: ip, category: 'detail' },
+      () =>
+        getMatchDetail({
+          region: parsedParams.data.region,
+          matchId: parsedParams.data.matchId,
+        }),
+    );
 
     return NextResponse.json(detail, {
       status: 200,

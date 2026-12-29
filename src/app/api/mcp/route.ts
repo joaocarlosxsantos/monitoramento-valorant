@@ -1,7 +1,11 @@
 import { NextResponse } from 'next/server';
 import { AppError } from '@/lib/errors';
 import { handleMcpJsonRpcRequest } from '@/server/mcp/server';
-import { enforceRateLimit, extractClientIp } from '@/services/rate-limit.service';
+import {
+  enforceRateLimit,
+  extractClientIp,
+  runWithHenrikQuotaContext,
+} from '@/services/rate-limit.service';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -82,7 +86,10 @@ export async function POST(request: Request): Promise<NextResponse> {
     return rpcError(400, -32700, 'Parse error');
   }
 
-  const result = await handleMcpJsonRpcRequest(payload, { clientIp: ip });
+  const result = await runWithHenrikQuotaContext(
+    { clientIp: ip, category: 'profile' },
+    () => handleMcpJsonRpcRequest(payload, { clientIp: ip }),
+  );
   if (result.kind === 'notification') {
     return new NextResponse(null, {
       status: 202,

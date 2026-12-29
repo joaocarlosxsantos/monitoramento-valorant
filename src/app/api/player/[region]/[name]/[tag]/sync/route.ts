@@ -2,7 +2,11 @@ import { NextResponse } from 'next/server';
 import { PlayerPathParamsSchema, SyncRequestBodySchema } from '@/domain/validators';
 import { AppError, toApiErrorResponse } from '@/lib/errors';
 import { forceSyncPlayerDashboard } from '@/services/player-dashboard.service';
-import { enforceRateLimit, extractClientIp } from '@/services/rate-limit.service';
+import {
+  enforceRateLimit,
+  extractClientIp,
+  runWithHenrikQuotaContext,
+} from '@/services/rate-limit.service';
 
 export const dynamic = 'force-dynamic';
 
@@ -55,14 +59,18 @@ export async function POST(
       throw new AppError('VALIDATION_ERROR', firstMsg, 400);
     }
 
-    const result = await forceSyncPlayerDashboard({
-      region: parsedParams.data.region,
-      name: parsedParams.data.name,
-      tag: parsedParams.data.tag,
-      timezone: parsedBody.data.tz ?? 'America/Sao_Paulo',
-      limit: parsedBody.data.limit ?? 20,
-      clientIp: ip,
-    });
+    const result = await runWithHenrikQuotaContext(
+      { clientIp: ip, category: 'profile' },
+      () =>
+        forceSyncPlayerDashboard({
+          region: parsedParams.data.region,
+          name: parsedParams.data.name,
+          tag: parsedParams.data.tag,
+          timezone: parsedBody.data.tz ?? 'America/Sao_Paulo',
+          limit: parsedBody.data.limit ?? 20,
+          clientIp: ip,
+        }),
+    );
 
     if (result.status === 'already_syncing') {
       return NextResponse.json(
