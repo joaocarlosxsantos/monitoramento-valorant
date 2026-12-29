@@ -248,6 +248,22 @@ export type RoundOutcomeType =
   | 'surrendered'
   | 'unknown';
 
+export interface MatchDetailPlayerEconomy {
+  avgLoadoutValue: number | null;
+  avgSpent: number | null;
+  avgRemaining: number | null;
+}
+
+export interface MatchDetailPlayerRoundImpact {
+  firstBloods: number;
+  firstDeaths: number;
+  kastPct: number | null;
+  clutchesWon: number;
+  clutchesAttempted: number;
+  plants: number;
+  defuses: number;
+}
+
 export interface MatchDetailPlayer {
   puuid: string;
   name: string;
@@ -257,13 +273,24 @@ export interface MatchDetailPlayer {
   agentName: string;
   agentIconUrl: string | null;
   tierId: number | null;
+  tierName?: string | null;
+  partyId?: string | null;
   kills: number;
   deaths: number;
   assists: number;
+  kd?: number | null;
   score: number;
   acs: number | null;
   hsPct: number | null;
   adr: number | null;
+  headshots?: number;
+  bodyshots?: number;
+  legshots?: number;
+  damageDealt?: number | null;
+  damageReceived?: number | null;
+  damageDeltaPerRound?: number | null;
+  economy?: MatchDetailPlayerEconomy | null;
+  roundImpact?: MatchDetailPlayerRoundImpact | null;
 }
 
 export interface MatchDetailTeam {
@@ -273,11 +300,44 @@ export interface MatchDetailTeam {
   roundsLost: number;
 }
 
+export interface MatchDetailRoundPlant {
+  by: string | null;
+  team: 'Red' | 'Blue' | null;
+  site: string | null;
+}
+
+export interface MatchDetailRoundDefuse {
+  by: string | null;
+  team: 'Red' | 'Blue' | null;
+}
+
+export interface MatchDetailRoundFirstBlood {
+  killer: string | null;
+  killerTeam: 'Red' | 'Blue' | null;
+  victim: string | null;
+  victimTeam: 'Red' | 'Blue' | null;
+  weapon: string | null;
+}
+
+export interface MatchDetailRoundClutch {
+  player: string;
+  team: 'Red' | 'Blue';
+  vsCount: number;
+  won: boolean;
+}
+
 export interface MatchDetailRound {
   roundNumber: number;
   winningTeam: 'Red' | 'Blue' | null;
   outcome: RoundOutcomeType;
   rawResult: string | null;
+  plant?: MatchDetailRoundPlant | null;
+  defuse?: MatchDetailRoundDefuse | null;
+  firstBlood?: MatchDetailRoundFirstBlood | null;
+  killsCount?: number;
+  killsByPuuid?: Record<string, number>;
+  diedPuuids?: string[];
+  clutch?: MatchDetailRoundClutch | null;
 }
 
 export interface MatchDetail {
@@ -286,6 +346,10 @@ export interface MatchDetail {
   available: boolean;
   isIncomplete: boolean;
   mapName: string;
+  startedAt?: string | null;
+  durationMs?: number | null;
+  queueId?: string | null;
+  queueName?: string | null;
   roundsPlayed: number;
   teams: MatchDetailTeam[];
   players: MatchDetailPlayer[];

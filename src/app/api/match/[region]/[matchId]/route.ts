@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { sanitizePublicMatchDetail } from '@/domain/match-detail-view';
 import { MatchDetailPathParamsSchema } from '@/domain/validators';
 import { AppError, toApiErrorResponse } from '@/lib/errors';
 import { getMatchDetail, isCompleteMatchDetail } from '@/services/match-detail.service';
@@ -52,7 +53,7 @@ export async function GET(
         }),
     );
 
-    return NextResponse.json(detail, {
+    return NextResponse.json(sanitizePublicMatchDetail(detail), {
       status: 200,
       headers: {
         'Cache-Control': isCompleteMatchDetail(detail)

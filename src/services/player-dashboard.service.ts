@@ -44,15 +44,28 @@ import {
 } from '@/domain/weekly-report';
 import type {
   AccountProfile,
+  AgentPerformance,
+  BestAgentOnMap,
   DataSource,
+  MapPerformance,
+  MatchHistoryItem,
   MatchPlayerRecord,
   MmrEvent,
   MmrSnapshot,
+  OverviewSummary,
+  PartyStatsSummary,
+  PersonalRecordsSummary,
   Platform,
   PlayerDashboardResponse,
   QueueFilter,
+  RankSummary,
   Region,
+  RoundStatsSummary,
+  RrDailyTimeline,
+  RrHistoryPoint,
   SyncStatus,
+  TimePerformanceSummary,
+  TodaySummary,
 } from '@/domain/types';
 import { MAX_MATCHES_LIMIT, normalizeRiotPart } from '@/domain/validators';
 import { getServerEnv } from '@/lib/env';
@@ -1454,4 +1467,815 @@ export async function getPlayerWeeklyReport(input: {
   } catch (err) {
     throw mapProviderErrorToAppError(err);
   }
+}
+
+export type McpSyncMode = 'auto' | 'cache_only';
+export type McpOverviewSection = 'rank' | 'today' | 'rr_timeline' | 'overview' | 'rr_history';
+export type McpAnalyticsSection =
+  | 'agents'
+  | 'maps'
+  | 'records'
+  | 'party_stats'
+  | 'time_performance'
+  | 'round_stats';
+export type McpMatchResultFilter = 'win' | 'loss' | 'draw' | 'remake';
+
+export interface McpDashboardMeta {
+  dataSource: DataSource;
+  syncStatus: 'fresh' | 'stale';
+  stale: boolean;
+  staleReason: string | null;
+  lastSyncedAt: string | null;
+  timezone: string;
+  canonicalRegion: Region;
+  analyticsFallback: boolean;
+}
+
+export interface McpPlayerOverviewOutput {
+  meta: McpDashboardMeta;
+  account: {
+    riotId: string;
+    name: string;
+    tag: string;
+    region: Region;
+    platform: Platform;
+    accountLevel: number | null;
+    cardSmallUrl: string | null;
+    cardWideUrl: string | null;
+  };
+  rank?: RankSummary;
+  todaySummary?: TodaySummary & {
+    deltasVsOverview: {
+      kd: number | null;
+      acs: number | null;
+      hsPct: number | null;
+      adr: number | null;
+    };
+  };
+  rrTimeline?: RrDailyTimeline;
+  overview?: OverviewSummary;
+  rrHistory?: RrHistoryPoint[];
+}
+
+export interface McpPlayerAnalyticsOutput {
+  meta: McpDashboardMeta;
+  account: {
+    riotId: string;
+    name: string;
+    tag: string;
+    region: Region;
+  };
+  agents?: {
+    windowSize: number;
+    items: AgentPerformance[];
+  };
+  maps?: {
+    analyzedMatchesCount: number;
+    minMatchesForBestAgent: number;
+    items: Array<
+      MapPerformance & {
+        bestAgent: BestAgentOnMap | null;
+        bestAgentSmallSample: boolean;
+      }
+    >;
+  };
+  personalRecords?: PersonalRecordsSummary;
+  partyStats?: PartyStatsSummary;
+  timePerformance?: TimePerformanceSummary;
+  roundStats?: RoundStatsSummary;
+}
+
+export interface McpMatchHistoryOutput {
+  meta: Omit<McpDashboardMeta, 'analyticsFallback'>;
+  account: {
+    riotId: string;
+    name: string;
+    tag: string;
+    region: Region;
+  };
+  filters: {
+    queue: QueueFilter;
+    onlyToday: boolean;
+    map: string | null;
+    agent: string | null;
+    result: McpMatchResultFilter | null;
+  };
+  pagination: {
+    limit: number;
+    offset: number;
+    returnedCount: number;
+    totalMatched: number;
+    hasMore: boolean;
+    nextOffset: number | null;
+    maxLimit: number;
+  };
+  matches: Array<
+    MatchHistoryItem & {
+      result: McpMatchResultFilter;
+      kda: string;
+    }
+  >;
+}
+
+function roundDelta(current: number | null, baseline: number | null, decimals: number): number | null {
+  if (current === null || baseline === null) return null;
+  const factor = 10 ** decimals;
+  return Math.round((current - baseline) * factor) / factor;
+}
+
+function buildMcpDashboardMeta(dto: PlayerDashboardResponse): McpDashboardMeta {
+  const isFresh = dto.meta.syncStatus === 'fresh';
+  return {
+    dataSource: dto.meta.dataSource,
+    syncStatus: isFresh ? 'fresh' : 'stale',
+    stale: !isFresh,
+    staleReason: dto.meta.staleReason,
+    lastSyncedAt: dto.meta.lastSyncedAt,
+    timezone: dto.meta.timezone,
+    canonicalRegion: dto.meta.canonicalRegion,
+    analyticsFallback: Boolean(dto.meta.analyticsFallback),
+  };
+}
+
+async function loadDbDashboardSnapshot(input: {
+  dbAccount: AccountRow;
+  platform: Platform;
+  queue: QueueFilter;
+  limit: number;
+  mmrEventsLimit?: number;
+  now: Date;
+  source: string;
+}) {
+  const { dbAccount, platform, queue, limit, mmrEventsLimit, now, source } = input;
+  const timelineSince = new Date(now.getTime() - TIMELINE_CUTOFF_MS);
+  const todaySince = new Date(now.getTime() - TODAY_MATCHES_CUTOFF_MS);
+  const eventsLimit = Math.max(30, limit, mmrEventsLimit ?? 0);
+  let dbReadFailed = false;
+
+  const [dbEvents, dbTimelineEvents, dbMatches, dbTodayMatches, dbPartyMatches, dbAnalyticsMatches] =
+    await Promise.all([
+      getRecentMmrEvents(dbAccount.puuid, eventsLimit).catch((err) => {
+        dbReadFailed = true;
+        logEvent('warn', 'db_read_recent_mmr_events_failed', {
+          source,
+          ...extractSafeDbErrorMeta(err),
+        });
+        return [];
+      }),
+      getMmrEventsSince(dbAccount.puuid, timelineSince).catch((err) => {
+        dbReadFailed = true;
+        logEvent('warn', 'db_read_timeline_mmr_events_failed', {
+          source,
+          ...extractSafeDbErrorMeta(err),
+        });
+        return [];
+      }),
+      getRecentMatchPlayerStats({
+        puuid: dbAccount.puuid,
+        region: dbAccount.region as Region,
+        platform,
+        queue,
+        limit: limit + 1,
+      }).catch((err) => {
+        dbReadFailed = true;
+        logEvent('warn', 'db_read_recent_matches_failed', {
+          source,
+          ...extractSafeDbErrorMeta(err),
+        });
+        return [];
+      }),
+      getMatchPlayerStatsSince({
+        puuid: dbAccount.puuid,
+        region: dbAccount.region as Region,
+        platform,
+        queue: 'competitive',
+        since: todaySince,
+      }).catch((err) => {
+        dbReadFailed = true;
+        logEvent('warn', 'db_read_today_matches_failed', {
+          source,
+          ...extractSafeDbErrorMeta(err),
+        });
+        return [];
+      }),
+      getCompetitiveMatchesWithPartyData({
+        puuid: dbAccount.puuid,
+        region: dbAccount.region as Region,
+        platform,
+        limit: PARTY_STATS_MATCH_LIMIT,
+      }).catch((err) => {
+        dbReadFailed = true;
+        logEvent('warn', 'db_read_party_matches_failed', {
+          source,
+          ...extractSafeDbErrorMeta(err),
+        });
+        return [];
+      }),
+      getCompetitiveMatchesForAnalytics({
+        puuid: dbAccount.puuid,
+        region: dbAccount.region as Region,
+        platform,
+        limit: TIME_PERFORMANCE_MATCH_LIMIT,
+      }).catch((err) => {
+        dbReadFailed = true;
+        logEvent('warn', 'db_read_analytics_matches_failed', {
+          source,
+          ...extractSafeDbErrorMeta(err),
+        });
+        return null;
+      }),
+    ]);
+
+  const dbAnalyzedMmrEvents = await loadMissingMmrEventsForMatches(
+    dbAccount.puuid,
+    [dbMatches, dbTodayMatches, dbPartyMatches, dbAnalyticsMatches],
+    mergeMmrEvents(dbEvents, dbTimelineEvents),
+    source,
+  );
+
+  return {
+    dbEvents,
+    dbTimelineEvents,
+    dbAnalyzedMmrEvents,
+    dbMatches,
+    dbTodayMatches,
+    dbPartyMatches,
+    dbAnalyticsMatches,
+    dbReadFailed,
+  };
+}
+
+export async function getPlayerDashboardForMcp(input: {
+  region: Region;
+  name: string;
+  tag: string;
+  timezone: string;
+  queue: QueueFilter;
+  limit: number;
+  mmrEventsLimit?: number;
+  syncMode: McpSyncMode;
+  clientIp?: string;
+  now?: Date;
+}): Promise<PlayerDashboardResponse> {
+  const { SYNC_FRESH_TTL_SECONDS } = getServerEnv();
+  const platform: Platform = 'pc';
+  const now = input.now ?? new Date();
+
+  const dbAccount = await findAccountByLookup({
+    platform,
+    name: input.name,
+    tag: input.tag,
+  }).catch(() => null);
+
+  const memKey = cacheKey(input.name, input.tag);
+  const memCached = memoryDashboardCache.get(memKey);
+
+  const buildStoredDto = async (overrides?: {
+    dataSource?: DataSource;
+    syncStatus?: SyncStatus;
+    staleReason?: string | null;
+  }): Promise<PlayerDashboardResponse> => {
+    if (dbAccount) {
+      const snap = await loadDbDashboardSnapshot({
+        dbAccount,
+        platform,
+        queue: input.queue,
+        limit: input.limit,
+        mmrEventsLimit: input.mmrEventsLimit,
+        now,
+        source: 'mcp_dashboard',
+      });
+      const lastSyncedMs = dbAccount.lastSyncedAt ? dbAccount.lastSyncedAt.getTime() : 0;
+      const isPartialStored = dbAccount.lastSyncStatus === 'partial';
+      const isFresh =
+        !snap.dbReadFailed &&
+        !isPartialStored &&
+        now.getTime() - lastSyncedMs < SYNC_FRESH_TTL_SECONDS * 1000;
+
+      const resolvedSyncStatus: SyncStatus = snap.dbReadFailed
+        ? 'stale'
+        : overrides?.syncStatus ?? (isFresh ? 'fresh' : 'stale');
+      const resolvedStaleReason = snap.dbReadFailed
+        ? DB_READ_FAILED_STALE_REASON
+        : overrides?.staleReason !== undefined
+          ? overrides.staleReason
+          : isPartialStored
+            ? PARTIAL_SYNC_STALE_REASON
+            : null;
+
+      return assembleDashboardDto({
+        account: accountRowToProfile(dbAccount),
+        mmr: accountRowToMmr(dbAccount),
+        mmrEvents: snap.dbEvents,
+        timelineMmrEvents: snap.dbTimelineEvents,
+        analyzedMmrEvents: snap.dbAnalyzedMmrEvents,
+        matches: snap.dbMatches,
+        todayMatches: snap.dbTodayMatches,
+        partyMatches: snap.dbPartyMatches,
+        analyticsMatches: snap.dbAnalyticsMatches ?? undefined,
+        analyticsFallback: snap.dbAnalyticsMatches === null,
+        timezone: input.timezone,
+        limit: input.limit,
+        hasMoreMatches: snap.dbMatches.length > input.limit,
+        dataSource: overrides?.dataSource ?? 'db',
+        syncStatus: resolvedSyncStatus,
+        lastSyncedAt: dbAccount.lastSyncedAt,
+        lastManualSyncAt: dbAccount.lastManualSyncAt,
+        staleReason: resolvedStaleReason,
+        now,
+      });
+    }
+
+    const isPartialCached = Boolean(memCached!.isPartial);
+    const isFresh =
+      !isPartialCached && now.getTime() - memCached!.syncedAt.getTime() < SYNC_FRESH_TTL_SECONDS * 1000;
+
+    return assembleDashboardDto({
+      account: memCached!.account,
+      mmr: memCached!.mmr,
+      mmrEvents: memCached!.mmrEvents,
+      timelineMmrEvents: memCached!.timelineMmrEvents,
+      matches: memCached!.matches,
+      timezone: input.timezone,
+      limit: input.limit,
+      dataSource: overrides?.dataSource ?? 'db',
+      syncStatus: overrides?.syncStatus ?? (isFresh ? 'fresh' : 'stale'),
+      lastSyncedAt: memCached!.syncedAt,
+      lastManualSyncAt: memCached!.lastManualSyncAt,
+      staleReason:
+        overrides?.staleReason !== undefined
+          ? overrides.staleReason
+          : isPartialCached
+            ? PARTIAL_SYNC_STALE_REASON
+            : null,
+      now,
+    });
+  };
+
+  if (input.syncMode === 'cache_only') {
+    if (!dbAccount && !memCached) {
+      throw new AppError(
+        'PLAYER_NOT_FOUND',
+        'Conta não encontrada no cache local. Execute novamente com sync: "auto" para sincronizar.',
+        404,
+      );
+    }
+    return buildStoredDto();
+  }
+
+  // syncMode === 'auto'
+  if (dbAccount || memCached) {
+    const knownAccount = dbAccount ? accountRowToProfile(dbAccount) : memCached!.account;
+    const lastSyncedAt = dbAccount ? dbAccount.lastSyncedAt : memCached!.syncedAt;
+    const lastManualSyncAt = dbAccount ? dbAccount.lastManualSyncAt : memCached!.lastManualSyncAt;
+    const isPartialStored = dbAccount
+      ? dbAccount.lastSyncStatus === 'partial'
+      : Boolean(memCached?.isPartial);
+    const isFresh =
+      !isPartialStored &&
+      lastSyncedAt !== null &&
+      now.getTime() - lastSyncedAt.getTime() < SYNC_FRESH_TTL_SECONDS * 1000;
+
+    if (isFresh) {
+      return buildStoredDto();
+    }
+
+    const cooldownKeys = dbAccount ? [dbAccount.puuid, memKey] : [memKey];
+    const remainingCooldown = Math.max(
+      getMcpSyncFailureCooldownRemaining(cooldownKeys),
+      getManualSyncCooldownRemaining(cooldownKeys, lastManualSyncAt),
+    );
+    if (remainingCooldown > 0) {
+      return buildStoredDto({
+        dataSource: 'cache-fallback',
+        syncStatus: 'stale',
+        staleReason: 'Aguardando intervalo entre tentativas de sincronização; exibindo dados salvos.',
+      });
+    }
+
+    try {
+      const provider = selectValorantProvider();
+      const synced = await syncPlayerAccount({
+        provider,
+        region: knownAccount.region,
+        platform,
+        name: knownAccount.gameName,
+        tag: knownAccount.tagLine,
+        knownAccount,
+        timezone: input.timezone,
+        isManualSync: false,
+      });
+
+      if (synced.status === 'already_syncing') {
+        return buildStoredDto({
+          dataSource: 'cache-fallback',
+          syncStatus: 'stale',
+          staleReason: 'Sincronização já em andamento; exibindo dados salvos.',
+        });
+      }
+
+      if (!synced.account || !synced.mmr) {
+        return buildStoredDto({
+          dataSource: 'cache-fallback',
+          syncStatus: 'stale',
+          staleReason: 'Falha ao atualizar os dados agora; exibindo dados salvos.',
+        });
+      }
+
+      const syncedAt = synced.syncedAt ?? now;
+      const syncedTimelineEvents = synced.timelineMmrEvents ?? synced.mmrEvents ?? [];
+      const syncedMatches = synced.matches ?? [];
+      const isPartialSync = Boolean(synced.isPartial);
+
+      if (dbAccount) {
+        const snap = await loadDbDashboardSnapshot({
+          dbAccount: {
+            ...dbAccount,
+            region: synced.account.region,
+            gameName: synced.account.gameName,
+            tagLine: synced.account.tagLine,
+            lastSyncedAt: syncedAt,
+          },
+          platform,
+          queue: input.queue,
+          limit: input.limit,
+          mmrEventsLimit: input.mmrEventsLimit,
+          now,
+          source: 'mcp_dashboard_post_sync',
+        });
+
+        const effectiveEvents =
+          snap.dbEvents.length > 0 ? snap.dbEvents : (synced.mmrEvents ?? []);
+        const effectiveTimeline = mergeMmrEvents(syncedTimelineEvents, snap.dbTimelineEvents);
+        const effectiveMatches =
+          snap.dbMatches.length > 0 ? snap.dbMatches : syncedMatches;
+        const partyMatches =
+          snap.dbPartyMatches.length > 0 ? snap.dbPartyMatches : syncedMatches;
+        const analyticsMatches =
+          snap.dbAnalyticsMatches && snap.dbAnalyticsMatches.length > 0
+            ? snap.dbAnalyticsMatches
+            : undefined;
+        const isStalePostSync = isPartialSync || snap.dbReadFailed;
+
+        memoryDashboardCache.set(memKey, {
+          account: synced.account,
+          mmr: synced.mmr,
+          mmrEvents: effectiveEvents,
+          timelineMmrEvents: effectiveTimeline,
+          matches: effectiveMatches,
+          syncedAt,
+          lastManualSyncAt: dbAccount.lastManualSyncAt,
+          isPartial: isPartialSync,
+        });
+
+        return assembleDashboardDto({
+          account: synced.account,
+          mmr: synced.mmr,
+          mmrEvents: effectiveEvents,
+          timelineMmrEvents: effectiveTimeline,
+          analyzedMmrEvents: snap.dbAnalyzedMmrEvents,
+          matches: effectiveMatches,
+          todayMatches: snap.dbTodayMatches,
+          partyMatches,
+          analyticsMatches,
+          analyticsFallback: snap.dbAnalyticsMatches === null,
+          timezone: input.timezone,
+          limit: input.limit,
+          hasMoreMatches: effectiveMatches.length > input.limit,
+          dataSource: 'synced',
+          syncStatus: isStalePostSync ? 'stale' : 'fresh',
+          lastSyncedAt: syncedAt,
+          lastManualSyncAt: dbAccount.lastManualSyncAt,
+          staleReason: snap.dbReadFailed
+            ? DB_READ_FAILED_STALE_REASON
+            : isPartialSync
+              ? PARTIAL_SYNC_STALE_REASON
+              : null,
+          now,
+        });
+      }
+
+      const effectiveEvents = mergeMmrEvents(synced.mmrEvents ?? [], memCached!.mmrEvents);
+      const effectiveTimeline = mergeMmrEvents(syncedTimelineEvents, memCached!.timelineMmrEvents);
+      const effectiveMatches = mergeMatches(syncedMatches, memCached!.matches);
+      const latestMem = memoryDashboardCache.get(memKey);
+      memoryDashboardCache.set(memKey, {
+        account: synced.account,
+        mmr: synced.mmr,
+        mmrEvents: effectiveEvents,
+        timelineMmrEvents: effectiveTimeline,
+        matches: effectiveMatches,
+        syncedAt,
+        lastManualSyncAt: latestMem?.lastManualSyncAt ?? memCached!.lastManualSyncAt,
+        isPartial: isPartialSync,
+      });
+
+      return assembleDashboardDto({
+        account: synced.account,
+        mmr: synced.mmr,
+        mmrEvents: effectiveEvents,
+        timelineMmrEvents: effectiveTimeline,
+        matches: effectiveMatches,
+        timezone: input.timezone,
+        limit: input.limit,
+        dataSource: 'synced',
+        syncStatus: isPartialSync ? 'stale' : 'fresh',
+        lastSyncedAt: syncedAt,
+        lastManualSyncAt: latestMem?.lastManualSyncAt ?? memCached!.lastManualSyncAt,
+        staleReason: isPartialSync ? PARTIAL_SYNC_STALE_REASON : null,
+        now,
+      });
+    } catch (err) {
+      recordMcpSyncFailureTimestamp(cooldownKeys, new Date());
+      return buildStoredDto({
+        dataSource: 'cache-fallback',
+        syncStatus: 'stale',
+        staleReason: toSafeWeeklyStaleReason(err),
+      });
+    }
+  }
+
+  // Cold miss: enforce cold-miss limit and wait for initial sync
+  await enforceColdMissLimit(input.clientIp);
+
+  try {
+    const provider = selectValorantProvider();
+    const synced = await syncPlayerAccount({
+      provider,
+      region: input.region,
+      platform,
+      name: input.name,
+      tag: input.tag,
+      timezone: input.timezone,
+      isManualSync: false,
+    });
+
+    if (synced.status === 'already_syncing' || !synced.account || !synced.mmr) {
+      throw new AppError(
+        'UPSTREAM_UNAVAILABLE',
+        'Sincronização em andamento. Tente novamente em instantes.',
+        503,
+      );
+    }
+
+    const syncedAt = synced.syncedAt ?? now;
+    const entry: MemoryCacheEntry = {
+      account: synced.account,
+      mmr: synced.mmr,
+      mmrEvents: synced.mmrEvents ?? [],
+      timelineMmrEvents: synced.timelineMmrEvents ?? synced.mmrEvents ?? [],
+      matches: synced.matches ?? [],
+      syncedAt,
+      lastManualSyncAt: null,
+      isPartial: Boolean(synced.isPartial),
+    };
+    memoryDashboardCache.set(memKey, entry);
+
+    return assembleDashboardDto({
+      account: entry.account,
+      mmr: entry.mmr,
+      mmrEvents: entry.mmrEvents,
+      timelineMmrEvents: entry.timelineMmrEvents,
+      matches: entry.matches,
+      timezone: input.timezone,
+      limit: input.limit,
+      dataSource: 'synced',
+      syncStatus: entry.isPartial ? 'stale' : 'fresh',
+      lastSyncedAt: entry.syncedAt,
+      lastManualSyncAt: null,
+      staleReason: entry.isPartial ? PARTIAL_SYNC_STALE_REASON : null,
+      now,
+    });
+  } catch (err) {
+    throw mapProviderErrorToAppError(err);
+  }
+}
+
+export async function getMcpPlayerOverview(input: {
+  region: Region;
+  name: string;
+  tag: string;
+  timezone: string;
+  windowSize: number;
+  sections: McpOverviewSection[];
+  rrHistoryLimit: number;
+  syncMode: McpSyncMode;
+  clientIp?: string;
+  now?: Date;
+}): Promise<McpPlayerOverviewOutput> {
+  const dto = await getPlayerDashboardForMcp({
+    region: input.region,
+    name: input.name,
+    tag: input.tag,
+    timezone: input.timezone,
+    queue: 'competitive',
+    limit: input.windowSize,
+    mmrEventsLimit: input.rrHistoryLimit,
+    syncMode: input.syncMode,
+    clientIp: input.clientIp,
+    now: input.now,
+  });
+
+  const wanted = new Set<McpOverviewSection>(input.sections);
+  const out: McpPlayerOverviewOutput = {
+    meta: buildMcpDashboardMeta(dto),
+    account: {
+      riotId: `${dto.account.gameName}#${dto.account.tagLine}`,
+      name: dto.account.gameName,
+      tag: dto.account.tagLine,
+      region: dto.account.region,
+      platform: dto.account.platform,
+      accountLevel: dto.account.accountLevel,
+      cardSmallUrl: dto.account.cardSmallUrl,
+      cardWideUrl: dto.account.cardWideUrl,
+    },
+  };
+
+  if (wanted.has('rank')) {
+    out.rank = dto.rank;
+  }
+  if (wanted.has('today')) {
+    out.todaySummary = {
+      ...dto.todaySummary,
+      deltasVsOverview: {
+        kd: roundDelta(dto.todaySummary.kd, dto.overview.kd, 2),
+        acs: roundDelta(dto.todaySummary.acs, dto.overview.acs, 1),
+        hsPct: roundDelta(dto.todaySummary.hsPct, dto.overview.hsPct, 1),
+        adr: roundDelta(dto.todaySummary.adr, dto.overview.adr, 1),
+      },
+    };
+  }
+  if (wanted.has('rr_timeline')) {
+    out.rrTimeline = dto.rrTimeline;
+  }
+  if (wanted.has('overview')) {
+    out.overview = dto.overview;
+  }
+  if (wanted.has('rr_history')) {
+    out.rrHistory = dto.rrHistory.slice(-input.rrHistoryLimit);
+  }
+
+  return out;
+}
+
+export async function getMcpPlayerAnalytics(input: {
+  region: Region;
+  name: string;
+  tag: string;
+  timezone: string;
+  agentsWindowSize: number;
+  sections: McpAnalyticsSection[];
+  syncMode: McpSyncMode;
+  clientIp?: string;
+  now?: Date;
+}): Promise<McpPlayerAnalyticsOutput> {
+  const dto = await getPlayerDashboardForMcp({
+    region: input.region,
+    name: input.name,
+    tag: input.tag,
+    timezone: input.timezone,
+    queue: 'competitive',
+    limit: input.agentsWindowSize,
+    syncMode: input.syncMode,
+    clientIp: input.clientIp,
+    now: input.now,
+  });
+
+  const wanted = new Set<McpAnalyticsSection>(input.sections);
+  const out: McpPlayerAnalyticsOutput = {
+    meta: buildMcpDashboardMeta(dto),
+    account: {
+      riotId: `${dto.account.gameName}#${dto.account.tagLine}`,
+      name: dto.account.gameName,
+      tag: dto.account.tagLine,
+      region: dto.account.region,
+    },
+  };
+
+  if (wanted.has('agents')) {
+    out.agents = {
+      windowSize: input.agentsWindowSize,
+      items: dto.agents,
+    };
+  }
+  if (wanted.has('maps')) {
+    out.maps = {
+      analyzedMatchesCount: dto.bestAgentByMap.analyzedMatchesCount,
+      minMatchesForBestAgent: dto.bestAgentByMap.minMatches,
+      items: dto.maps.map((m) => {
+        const entry = dto.bestAgentByMap.byMap[m.mapName];
+        return {
+          ...m,
+          bestAgent: entry?.bestAgent ?? null,
+          bestAgentSmallSample: entry?.isSmallSample ?? false,
+        };
+      }),
+    };
+  }
+  if (wanted.has('records')) {
+    out.personalRecords = dto.personalRecords;
+  }
+  if (wanted.has('party_stats')) {
+    out.partyStats = dto.partyStats;
+  }
+  if (wanted.has('time_performance')) {
+    out.timePerformance = dto.timePerformance;
+  }
+  if (wanted.has('round_stats')) {
+    out.roundStats = dto.roundStats;
+  }
+
+  return out;
+}
+
+export async function getMcpMatchHistory(input: {
+  region: Region;
+  name: string;
+  tag: string;
+  timezone: string;
+  queue: QueueFilter;
+  limit: number;
+  offset: number;
+  onlyToday: boolean;
+  map?: string;
+  agent?: string;
+  result?: McpMatchResultFilter;
+  syncMode: McpSyncMode;
+  clientIp?: string;
+  now?: Date;
+}): Promise<McpMatchHistoryOutput> {
+  const dto = await getPlayerDashboardForMcp({
+    region: input.region,
+    name: input.name,
+    tag: input.tag,
+    timezone: input.timezone,
+    queue: input.queue,
+    limit: MAX_MATCHES_LIMIT,
+    syncMode: input.syncMode,
+    clientIp: input.clientIp,
+    now: input.now,
+  });
+
+  const mapFilter = input.map?.trim().toLowerCase() ?? null;
+  const agentFilter = input.agent?.trim().toLowerCase() ?? null;
+
+  const enriched = dto.recentMatches.map((item) => {
+    const result: McpMatchResultFilter = item.isRemake
+      ? 'remake'
+      : item.isDraw
+        ? 'draw'
+        : item.won
+          ? 'win'
+          : 'loss';
+    return {
+      ...item,
+      result,
+      kda: `${item.kills}/${item.deaths}/${item.assists}`,
+    };
+  });
+
+  const filtered = enriched.filter((item) => {
+    if (input.onlyToday && !item.isToday) return false;
+    if (mapFilter && item.mapName.trim().toLowerCase() !== mapFilter) return false;
+    if (agentFilter && item.agentName.trim().toLowerCase() !== agentFilter) return false;
+    if (input.result && item.result !== input.result) return false;
+    return true;
+  });
+
+  const totalMatched = filtered.length;
+  const sliced = filtered.slice(input.offset, input.offset + input.limit);
+  const returnedCount = sliced.length;
+  const hasMore = input.offset + returnedCount < totalMatched;
+  const nextOffset = hasMore ? input.offset + returnedCount : null;
+
+  const fullMeta = buildMcpDashboardMeta(dto);
+  const { analyticsFallback: _unused, ...meta } = fullMeta;
+  void _unused;
+
+  return {
+    meta,
+    account: {
+      riotId: `${dto.account.gameName}#${dto.account.tagLine}`,
+      name: dto.account.gameName,
+      tag: dto.account.tagLine,
+      region: dto.account.region,
+    },
+    filters: {
+      queue: input.queue,
+      onlyToday: input.onlyToday,
+      map: input.map?.trim() || null,
+      agent: input.agent?.trim() || null,
+      result: input.result ?? null,
+    },
+    pagination: {
+      limit: input.limit,
+      offset: input.offset,
+      returnedCount,
+      totalMatched,
+      hasMore,
+      nextOffset,
+      maxLimit: MAX_MATCHES_LIMIT,
+    },
+    matches: sliced,
+  };
 }
