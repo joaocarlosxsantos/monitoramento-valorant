@@ -83,6 +83,11 @@ export function getNextManualSyncIso(
   return new Date(Date.now() + remaining * 1000).toISOString();
 }
 
+export function resetSyncStateForTests(): void {
+  activeMemoryLocks.clear();
+  manualSyncTimestamps.clear();
+}
+
 function isTransientProviderError(err: unknown): err is ProviderError {
   return (
     err instanceof ProviderError &&
@@ -140,6 +145,7 @@ export async function syncPlayerAccount(input: {
     }
 
     // 2. Fetch MMR, MMR History, and Matches concurrently
+    let matchesPartialError: unknown = null;
     const [mmrRes, historyRes, matchesRes] = await Promise.allSettled([
       input.provider.getCurrentMmr({
         region: account.region,
@@ -158,6 +164,9 @@ export async function syncPlayerAccount(input: {
         puuid: account.puuid,
         mode: 'competitive',
         size: 20,
+        onPartialPageError: (err) => {
+          matchesPartialError = err;
+        },
       }),
     ]);
 
@@ -196,17 +205,22 @@ export async function syncPlayerAccount(input: {
     const mmrEvents = historyRes.status === 'fulfilled' ? historyRes.value : [];
     const matches = matchesRes.status === 'fulfilled' ? matchesRes.value : [];
     const syncedAt = new Date();
-    const isPartial = rejected.length > 0;
+    const isPartial = rejected.length > 0 || matchesPartialError !== null;
 
-    // A transient failure in history/matches must still count against the circuit breaker.
-    const transient = rejected.map((r) => r.reason).find(isTransientProviderError);
+    // A transient failure in history/matches (including a partial 2nd page) must still count
+    // against the circuit breaker, while local quota refusals keep the circuit closed.
+    const failureReasons = [
+      ...rejected.map((r) => r.reason),
+      ...(matchesPartialError !== null ? [matchesPartialError] : []),
+    ];
+    const transient = failureReasons.find(isTransientProviderError);
     if (transient) {
       await recordProviderFailure(
         input.provider.name,
         transient.statusCode ?? 503,
         transient.retryAfterSec,
       );
-    } else {
+    } else if (!isPartial) {
       await recordProviderSuccess(input.provider.name);
     }
 

@@ -73,6 +73,7 @@ export interface ValorantDataProvider {
     mode?: QueueMode;
     size?: number;
     start?: number;
+    onPartialPageError?: (error: unknown) => void;
   }): Promise<MatchPlayerRecord[]>;
 
   getMatchDetail?(input: {

@@ -132,6 +132,7 @@ export class HenrikDevProvider implements ValorantDataProvider {
     mode?: QueueMode;
     size?: number;
     start?: number;
+    onPartialPageError?: (error: unknown) => void;
   }): Promise<MatchPlayerRecord[]> {
     const encodedPuuid = encodeURIComponent(input.puuid);
     const size = Math.max(input.size ?? 10, 1);
@@ -164,7 +165,9 @@ export class HenrikDevProvider implements ValorantDataProvider {
         if (parsed.data.data.length < pageSize) break;
       } catch (error) {
         if (offset === 0) throw error;
-        // Falha numa página seguinte (ex.: 429) não descarta o que já veio.
+        // Falha numa página seguinte (ex.: 429 ou teto local) não descarta o que já veio,
+        // mas notifica o chamador para marcar o lote como parcial e evitar falso reachedEnd.
+        input.onPartialPageError?.(error);
         logEvent('warn', 'henrik_matches_partial_page', {
           start,
           code: error instanceof ProviderError ? error.code : 'UNKNOWN',
