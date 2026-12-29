@@ -12,6 +12,7 @@ import type {
 export type ProviderErrorCode =
   | 'NOT_FOUND'
   | 'RATE_LIMITED'
+  | 'LOCAL_QUOTA_EXCEEDED'
   | 'UPSTREAM_UNAVAILABLE'
   | 'TIMEOUT'
   | 'INVALID_RESPONSE'

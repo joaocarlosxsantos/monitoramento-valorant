@@ -1,6 +1,7 @@
 import 'server-only';
 import { getServerEnv } from '@/lib/env';
 import { logEvent } from '@/lib/logger';
+import { consumeHenrikGlobalQuota } from '@/services/rate-limit.service';
 import { ProviderError } from '../types';
 
 const HENRIK_BASE_URL = 'https://api.henrikdev.xyz';
@@ -41,6 +42,22 @@ export async function henrikFetchJson(
   const maxAttempts = options?.retry === false ? 1 : 2;
 
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    const quota = await consumeHenrikGlobalQuota();
+    if (!quota.allowed) {
+      logEvent('warn', 'henrikdev_global_quota_exceeded', {
+        retryAfterSec: quota.retryAfterSec,
+        path,
+      });
+      throw new ProviderError(
+        'LOCAL_QUOTA_EXCEEDED',
+        'Cota global temporária da HenrikDev API atingida.',
+        {
+          statusCode: 429,
+          retryAfterSec: quota.retryAfterSec,
+        },
+      );
+    }
+
     try {
       const response = await fetch(url, {
         method: 'GET',

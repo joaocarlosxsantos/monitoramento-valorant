@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import { consumeDbRateLimit } from '@/db/repositories/locks.repo';
 import { getServerEnv } from '@/lib/env';
 import { AppError } from '@/lib/errors';
+import { extractSafeDbErrorMeta, logEvent } from '@/lib/logger';
 
 interface MemoryBucket {
   count: number;
@@ -10,6 +11,15 @@ interface MemoryBucket {
 }
 
 const memoryBuckets = new Map<string, MemoryBucket>();
+const memoryGlobalQuotaBuckets = new Map<string, MemoryBucket>();
+
+/**
+ * HenrikDev Basic API keys allow 30 req/min (docs.henrikdev.xyz).
+ * Keep a 20% safety margin (24 req/min) to absorb fixed-window boundary overlap
+ * and concurrent in-flight sync calls without triggering upstream 429s.
+ */
+export const HENRIK_GLOBAL_RATE_LIMIT_PER_MINUTE = 24;
+export const HENRIK_GLOBAL_RATE_LIMIT_WINDOW_SECONDS = 60;
 
 // Vercel overwrites x-vercel-forwarded-for / x-real-ip. The left side of x-forwarded-for
 // is client-controlled, so only the last hop (appended by our proxy) is used.
@@ -86,4 +96,58 @@ export async function enforceRateLimit(input: {
       { retryAfterSec },
     );
   }
+}
+
+export async function consumeHenrikGlobalQuota(options?: {
+  maxRequests?: number;
+  windowSeconds?: number;
+  nowMs?: number;
+}): Promise<{ allowed: true } | { allowed: false; retryAfterSec: number }> {
+  const maxRequests = options?.maxRequests ?? HENRIK_GLOBAL_RATE_LIMIT_PER_MINUTE;
+  const windowSec = options?.windowSeconds ?? HENRIK_GLOBAL_RATE_LIMIT_WINDOW_SECONDS;
+  const nowMs = options?.nowMs ?? Date.now();
+  const windowEpoch = Math.floor(nowMs / (windowSec * 1000));
+  const windowStart = new Date(windowEpoch * windowSec * 1000);
+  const expiresAt = new Date((windowEpoch + 1) * windowSec * 1000);
+  const retryAfterSec = Math.max(1, Math.ceil((expiresAt.getTime() - nowMs) / 1000));
+  const bucketKey = `rl:henrikdev:global:${windowEpoch}`;
+
+  let currentCount: number | null = null;
+  try {
+    currentCount = await consumeDbRateLimit(bucketKey, windowStart, expiresAt);
+  } catch (err) {
+    // Fail-open on DB counter failure: log and continue without blocking.
+    logEvent('warn', 'henrikdev_global_quota_db_error', {
+      ...extractSafeDbErrorMeta(err),
+    });
+    return { allowed: true };
+  }
+
+  if (currentCount === null) {
+    // Fallback to in-memory counter when DB is not configured.
+    const existing = memoryGlobalQuotaBuckets.get(bucketKey);
+    if (!existing || existing.expiresAtMs <= nowMs) {
+      memoryGlobalQuotaBuckets.set(bucketKey, { count: 1, expiresAtMs: expiresAt.getTime() });
+      currentCount = 1;
+    } else {
+      existing.count += 1;
+      currentCount = existing.count;
+    }
+
+    if (memoryGlobalQuotaBuckets.size > 100) {
+      for (const [key, val] of memoryGlobalQuotaBuckets.entries()) {
+        if (val.expiresAtMs <= nowMs) memoryGlobalQuotaBuckets.delete(key);
+      }
+    }
+  }
+
+  if (currentCount > maxRequests) {
+    return { allowed: false, retryAfterSec };
+  }
+
+  return { allowed: true };
+}
+
+export function resetHenrikGlobalQuotaForTests(): void {
+  memoryGlobalQuotaBuckets.clear();
 }

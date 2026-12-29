@@ -340,6 +340,7 @@ export function mapProviderErrorToAppError(err: unknown): AppError {
           404,
         );
       case 'RATE_LIMITED':
+      case 'LOCAL_QUOTA_EXCEEDED':
         return new AppError(
           'RATE_LIMITED',
           'A API do Valorant atingiu o limite temporário de consultas. Tente novamente em instantes.',

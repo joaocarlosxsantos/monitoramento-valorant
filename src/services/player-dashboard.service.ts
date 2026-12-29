@@ -902,6 +902,7 @@ function toSafeWeeklyStaleReason(err: unknown): string {
       case 'NOT_FOUND':
         return 'Conta não encontrada na API externa; exibindo dados salvos.';
       case 'RATE_LIMITED':
+      case 'LOCAL_QUOTA_EXCEEDED':
         return 'API externa temporariamente limitada; exibindo dados salvos.';
       case 'TIMEOUT':
         return 'Tempo limite excedido na API externa; exibindo dados salvos.';
