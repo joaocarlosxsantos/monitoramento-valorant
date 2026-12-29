@@ -13,7 +13,7 @@ import type {
 export const MIN_MATCHES_FOR_BEST_AGENT = 3;
 export const MIN_ROUNDS_FOR_HS_RECORD = 10;
 
-function filterValidCompetitiveMatches(
+export function selectValidCompetitiveMatches(
   matches: MatchPlayerRecord[],
   mmrEvents?: MmrEvent[],
 ): MatchPlayerRecord[] {
@@ -55,7 +55,7 @@ export function buildBestAgentByMap(
   matches: MatchPlayerRecord[],
   mmrEvents?: MmrEvent[],
 ): BestAgentByMapSummary {
-  const valid = filterValidCompetitiveMatches(matches, mmrEvents);
+  const valid = selectValidCompetitiveMatches(matches, mmrEvents);
   const byMapGrouped = new Map<string, MatchPlayerRecord[]>();
 
   for (const match of valid) {
@@ -141,7 +141,7 @@ export function buildPersonalRecords(
   mmrEvents?: MmrEvent[],
 ): PersonalRecordsSummary {
   const safeTz = isValidTimezone(timeZone) ? timeZone : DEFAULT_TIMEZONE;
-  const valid = filterValidCompetitiveMatches(matches, mmrEvents);
+  const valid = selectValidCompetitiveMatches(matches, mmrEvents);
 
   if (valid.length === 0) {
     return {

@@ -475,5 +475,108 @@ describe('player-dashboard.service bestAgentByMap e personalRecords integration'
     expect(res20.dto.personalRecords.mostKills?.value).toBe(39);
     expect(res40.dto.bestAgentByMap).toEqual(res20.dto.bestAgentByMap);
     expect(res40.dto.personalRecords).toEqual(res20.dto.personalRecords);
+    // Cartões da aba Mapas também usam a base completa e não mudam entre limit=20 e limit=40
+    expect(res40.dto.maps).toEqual(res20.dto.maps);
+    expect(res20.dto.maps.reduce((sum, m) => sum + m.matchesCount, 0)).toBe(45);
+  });
+
+  it('mantém cartões de mapa e melhor agente na mesma base (mapa fora das últimas 20 e contagem coerente)', async () => {
+    // 20 partidas recentes: 16 em Ascent (Sova) + 4 em Bind (Clove)
+    // 8 partidas mais antigas (fora de limit=20): 4 em Bind (Clove -> total 8) + 4 em Haven (Jett -> 0 nas últimas 20, 4 no total)
+    const recent20 = [
+      ...Array.from({ length: 16 }, (_, i) =>
+        makeMatch(`rec-ascent-${i}`, `2026-12-20T${String(23 - (i % 16)).padStart(2, '0')}:00:00.000Z`, {
+          mapName: 'Ascent',
+          agentName: 'Sova',
+          won: i % 2 === 0,
+        }),
+      ),
+      ...Array.from({ length: 4 }, (_, i) =>
+        makeMatch(`rec-bind-${i}`, `2026-12-19T${String(15 - i).padStart(2, '0')}:00:00.000Z`, {
+          mapName: 'Bind',
+          agentName: 'Clove',
+          won: true,
+        }),
+      ),
+    ];
+    const older8 = [
+      ...Array.from({ length: 4 }, (_, i) =>
+        makeMatch(`old-bind-${i}`, `2026-12-15T${String(15 - i).padStart(2, '0')}:00:00.000Z`, {
+          mapName: 'Bind',
+          agentName: 'Clove',
+          won: true,
+        }),
+      ),
+      ...Array.from({ length: 4 }, (_, i) =>
+        makeMatch(`old-haven-${i}`, `2026-12-14T${String(15 - i).padStart(2, '0')}:00:00.000Z`, {
+          mapName: 'Haven',
+          agentName: 'Jett',
+          won: true,
+        }),
+      ),
+    ];
+    const fullAnalytics = [...recent20, ...older8];
+
+    mocks.getCompetitiveMatchesForAnalytics.mockResolvedValue(fullAnalytics);
+    mocks.getRecentMatchPlayerStats.mockResolvedValue(fullAnalytics.slice(0, 21));
+
+    const { dto } = await getPlayerDashboard({
+      region: 'br',
+      name: 'RecordPlayer',
+      tag: 'BR1',
+      timezone: 'America/Sao_Paulo',
+      queue: 'competitive',
+      limit: 20,
+    });
+
+    // Haven (fora das últimas 20) ganha cartão em dto.maps
+    const havenCard = dto.maps.find((m) => m.mapName === 'Haven');
+    expect(havenCard?.matchesCount).toBe(4);
+    expect(dto.bestAgentByMap.byMap.Haven?.bestAgent?.agentName).toBe('Jett');
+    expect(dto.bestAgentByMap.byMap.Haven?.bestAgent?.matchesCount).toBe(4);
+
+    // Bind tem 4 nas últimas 20 e 8 no total -> cartão e melhor agente mostram 8 (nunca 4 vs 8)
+    const bindCard = dto.maps.find((m) => m.mapName === 'Bind');
+    expect(bindCard?.matchesCount).toBe(8);
+    expect(dto.bestAgentByMap.byMap.Bind?.bestAgent?.agentName).toBe('Clove');
+    expect(dto.bestAgentByMap.byMap.Bind?.bestAgent?.matchesCount).toBe(8);
+
+    // Para todo mapa, contagem do cartão === totalMapMatches >= bestAgent.matchesCount
+    for (const mapCard of dto.maps) {
+      const entry = dto.bestAgentByMap.byMap[mapCard.mapName];
+      expect(entry).toBeDefined();
+      expect(mapCard.matchesCount).toBe(entry?.totalMapMatches);
+      if (entry?.bestAgent) {
+        expect(entry.bestAgent.matchesCount).toBeLessThanOrEqual(mapCard.matchesCount);
+      }
+    }
+  });
+
+  it('mantém fallback coerente quando query de analytics falha', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const recentMatches = [
+      makeMatch('fb-1', '2026-12-20T12:00:00.000Z', { mapName: 'Ascent', agentName: 'Jett', won: true }),
+      makeMatch('fb-2', '2026-12-20T13:00:00.000Z', { mapName: 'Ascent', agentName: 'Jett', won: true }),
+      makeMatch('fb-3', '2026-12-20T14:00:00.000Z', { mapName: 'Ascent', agentName: 'Jett', won: false }),
+    ];
+
+    mocks.getRecentMatchPlayerStats.mockResolvedValue(recentMatches);
+    mocks.getCompetitiveMatchesForAnalytics.mockRejectedValue(new Error('db timeout'));
+
+    const { dto } = await getPlayerDashboard({
+      region: 'br',
+      name: 'RecordPlayer',
+      tag: 'BR1',
+      timezone: 'America/Sao_Paulo',
+      queue: 'competitive',
+      limit: 20,
+    });
+
+    expect(dto.maps).toHaveLength(1);
+    expect(dto.maps[0]?.mapName).toBe('Ascent');
+    expect(dto.maps[0]?.matchesCount).toBe(3);
+    expect(dto.bestAgentByMap.analyzedMatchesCount).toBe(3);
+    expect(dto.bestAgentByMap.byMap.Ascent?.bestAgent?.matchesCount).toBe(3);
+    warnSpy.mockRestore();
   });
 });

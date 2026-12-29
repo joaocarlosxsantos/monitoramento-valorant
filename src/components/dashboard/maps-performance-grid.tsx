@@ -27,7 +27,7 @@ export function MapsPerformanceGrid({
       {baseCount > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-xs text-slate-400">
           <span>
-            Melhor agente por mapa calculado{' '}
+            Desempenho por mapa e melhor agente{' '}
             <span className="font-mono text-slate-300 tabular-nums">
               em {baseCount} {baseCount === 1 ? 'partida' : 'partidas'}
             </span>{' '}
