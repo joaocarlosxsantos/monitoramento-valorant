@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { extractClientIp } from '@/services/rate-limit.service';
 
 describe('extractClientIp', () => {
-  it('prefers platform headers and never trusts the client-controlled left side of x-forwarded-for', async () => {
-    const { extractClientIp } = await import('@/services/rate-limit.service');
+  it('prefers platform headers and never trusts the client-controlled left side of x-forwarded-for', () => {
     const spoofed = { 'x-forwarded-for': '6.6.6.6, 2.2.2.2' };
     expect(extractClientIp(new Headers({ ...spoofed, 'x-vercel-forwarded-for': '1.1.1.1', 'x-real-ip': '3.3.3.3' }))).toBe('1.1.1.1');
     expect(extractClientIp(new Headers({ ...spoofed, 'x-real-ip': '3.3.3.3' }))).toBe('3.3.3.3');
