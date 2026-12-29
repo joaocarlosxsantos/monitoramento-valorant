@@ -20,7 +20,9 @@ export function MapsPerformanceGrid({
     );
   }
 
-  const baseCount = bestAgentByMap.analyzedMatchesCount;
+  const mapsTotal = maps.reduce((sum, m) => sum + m.matchesCount, 0);
+  const baseCount =
+    bestAgentByMap.analyzedMatchesCount > 0 ? bestAgentByMap.analyzedMatchesCount : mapsTotal;
 
   return (
     <div className="space-y-3">

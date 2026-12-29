@@ -522,7 +522,10 @@ export function PlayerDashboardClient({
           {activeTab === 'agents' && (
             <div className="space-y-4">
               <PersonalRecordsBlock personalRecords={data.personalRecords} />
-              <AgentsPerformanceTable agents={data.agents} />
+              <AgentsPerformanceTable
+                agents={data.agents}
+                windowSize={data.matchesPagination.limit}
+              />
             </div>
           )}
           {activeTab === 'maps' && (
