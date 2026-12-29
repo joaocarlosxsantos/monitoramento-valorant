@@ -49,6 +49,7 @@ export interface WeeklyReportDailyRrEntry {
 }
 
 export interface WeeklyReportMatchItem {
+  matchId: string;
   playedAtLocal: string; // YYYY-MM-DD HH:mm
   localDate: string;
   localTime: string;
@@ -327,6 +328,7 @@ export function buildWeeklyReport(input: BuildWeeklyReportInput): WeeklyReportOu
           : 'loss';
 
     return {
+      matchId: item.matchId,
       playedAtLocal: `${item.localDate} ${item.localTimeLabel}`,
       localDate: item.localDate,
       localTime: item.localTimeLabel,

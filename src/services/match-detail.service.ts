@@ -1,5 +1,10 @@
 import 'server-only';
+import { findAccountByLookup } from '@/db/repositories/accounts.repo';
 import { findMatchById } from '@/db/repositories/matches.repo';
+import {
+  buildMcpMatchDetailView,
+  type McpMatchDetailOutput,
+} from '@/domain/match-detail-view';
 import type { MatchDetail, Region } from '@/domain/types';
 import { AppError } from '@/lib/errors';
 import { extractSafeDbErrorMeta, logEvent } from '@/lib/logger';
@@ -149,6 +154,59 @@ export async function getMatchDetail(input: {
   } finally {
     inFlightRequests.delete(matchId);
   }
+}
+
+export async function getMatchDetailForMcp(input: {
+  region: Region;
+  matchId: string;
+  name?: string;
+  tag?: string;
+  puuid?: string;
+  includeRounds?: boolean;
+}): Promise<McpMatchDetailOutput> {
+  const detail = await getMatchDetail({
+    region: input.region,
+    matchId: input.matchId,
+  });
+
+  let resolvedPuuid = input.puuid?.trim() || undefined;
+  const trimmedName = input.name?.trim();
+  const trimmedTag = input.tag?.trim();
+
+  if (!resolvedPuuid && trimmedName && trimmedTag) {
+    const nameLower = trimmedName.toLowerCase();
+    const tagLower = trimmedTag.toLowerCase();
+    const matchedDirectly = detail.players.some(
+      (p) => p.name.trim().toLowerCase() === nameLower && p.tag.trim().toLowerCase() === tagLower,
+    );
+
+    if (!matchedDirectly) {
+      // Fallback leve somente no DB local (0 chamadas HenrikDev) para casos de troca de nick.
+      const dbAccount = await findAccountByLookup({
+        platform: 'pc',
+        name: trimmedName,
+        tag: trimmedTag,
+      }).catch(() => null);
+      if (dbAccount?.puuid) {
+        resolvedPuuid = dbAccount.puuid;
+      }
+    }
+  }
+
+  const hasTarget = Boolean(resolvedPuuid || (trimmedName && trimmedTag));
+  return buildMcpMatchDetailView({
+    detail,
+    target: hasTarget
+      ? {
+          puuid: resolvedPuuid,
+          name: trimmedName,
+          tag: trimmedTag,
+          queryLabel:
+            trimmedName && trimmedTag ? `${trimmedName}#${trimmedTag}` : resolvedPuuid,
+        }
+      : null,
+    includeRounds: input.includeRounds,
+  });
 }
 
 export function clearMatchDetailCacheForTests(): void {

@@ -1,7 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GET } from '@/app/api/match/[region]/[matchId]/route';
 import { mapHenrikMatchDetail, normalizeRoundOutcome } from '@/providers/henrikdev/mappers';
-import { HenrikMatchV4ResponseSchema } from '@/providers/henrikdev/schemas';
+import {
+  HenrikMatchesV4ResponseSchema,
+  HenrikMatchV4ResponseSchema,
+} from '@/providers/henrikdev/schemas';
 import { resetCircuitBreakerForTests } from '@/services/circuit-breaker.service';
 import { clearMatchDetailCacheForTests } from '@/services/match-detail.service';
 import { resetRateLimitBucketsForTests } from '@/services/rate-limit.service';
@@ -228,6 +231,119 @@ describe('mapHenrikMatchDetail', () => {
     );
     expect(missingIds.rounds.map((r) => r.roundNumber)).toEqual([1, 2]);
   });
+
+  it('enriquece jogadores e rounds com elo, K/D, dano, economia, roundImpact, plant/defuse, firstBlood e clutch', () => {
+    const raw = makeRawMatchPayload({
+      players: [
+        makeRawPlayer(1, 'Red', {
+          party_id: 'party-alpha',
+          economy: { loadout_value: { average: 4100 }, spent: { average: 2950 }, remaining: { average: 1150 } },
+        }),
+        makeRawPlayer(2, 'Red', { party_id: 'party-alpha' }),
+        makeRawPlayer(3, 'Red'),
+        makeRawPlayer(4, 'Red'),
+        makeRawPlayer(5, 'Red'),
+        makeRawPlayer(1, 'Blue'),
+        makeRawPlayer(2, 'Blue'),
+        makeRawPlayer(3, 'Blue'),
+        makeRawPlayer(4, 'Blue'),
+        makeRawPlayer(5, 'Blue'),
+      ],
+      kills: [
+        {
+          round: 0,
+          time_in_round_in_ms: 10000,
+          killer: { puuid: 'puuid-red-1', team: 'Red' },
+          victim: { puuid: 'puuid-blue-1', team: 'Blue' },
+          weapon: { name: 'Vandal' },
+        },
+      ],
+      rounds: [
+        {
+          id: 0,
+          winning_team: 'Red',
+          result: 'Bomb detonated',
+          plant: { player: { puuid: 'puuid-red-1', team: 'Red' }, site: 'B' },
+          stats: [
+            { player: { puuid: 'puuid-red-2' }, economy: { loadout_value: 3900, spent: 2800, remaining: 500 } },
+          ],
+        },
+        {
+          id: 1,
+          winning_team: 'Blue',
+          result: 'Bomb defused',
+          defuse: { player: { puuid: 'puuid-blue-1', team: 'Blue' } },
+        },
+      ],
+    });
+
+    const parsed = HenrikMatchV4ResponseSchema.parse(raw);
+    const detail = mapHenrikMatchDetail(parsed, 'br');
+
+    expect(detail.startedAt).toBe('2026-12-28T20:00:00.000Z');
+    expect(detail.durationMs).toBe(2_100_000);
+    expect(detail.queueId).toBe('competitive');
+    expect(detail.queueName).toBe('Competitive');
+
+    const red1 = detail.players.find((p) => p.puuid === 'puuid-red-1')!;
+    expect(red1.tierName).toBe('Ascendant 1');
+    expect(red1.kd).toBe(1.33);
+    expect(red1.damageDealt).toBe(2900);
+    expect(red1.damageReceived).toBe(2200);
+    expect(red1.damageDeltaPerRound).toBe(35);
+    expect(red1.economy).toEqual({ avgLoadoutValue: 4100, avgSpent: 2950, avgRemaining: 1150 });
+    expect(red1.roundImpact).toMatchObject({
+      firstBloods: 1,
+      firstDeaths: 0,
+      plants: 1,
+      defuses: 0,
+    });
+
+    const red2 = detail.players.find((p) => p.puuid === 'puuid-red-2')!;
+    expect(red2.economy).toEqual({ avgLoadoutValue: 3900, avgSpent: 2800, avgRemaining: 500 });
+
+    expect(detail.rounds[0]?.plant).toEqual({ by: 'PlayerRed1#BR1', team: 'Red', site: 'B' });
+    expect(detail.rounds[0]?.firstBlood).toEqual({
+      killer: 'PlayerRed1#BR1',
+      killerTeam: 'Red',
+      victim: 'PlayerBlue1#BR1',
+      victimTeam: 'Blue',
+      weapon: 'Vandal',
+    });
+    expect(detail.rounds[0]?.killsCount).toBe(1);
+    expect(detail.rounds[1]?.defuse).toEqual({ by: 'PlayerBlue1#BR1', team: 'Blue' });
+  });
+
+  it('tolera campos opcionais malformados no detalhe sem quebrar HenrikMatchV4ResponseSchema nem HenrikMatchesV4ResponseSchema', () => {
+    const rawDetail = makeRawMatchPayload({
+      players: [
+        makeRawPlayer(1, 'Red', { economy: 'unexpected-string' }),
+        makeRawPlayer(2, 'Blue', { economy: { loadout_value: { average: 'NaN' } } }),
+      ],
+      rounds: [
+        {
+          id: 0,
+          winning_team: 'Red',
+          result: 'Eliminated',
+          plant: { player: { puuid: 'puuid-red-1' }, site: 12345 },
+          stats: [{ player: { puuid: 'puuid-red-1' }, economy: 'broken' }],
+        },
+      ],
+    });
+
+    const parsedDetail = HenrikMatchV4ResponseSchema.parse(rawDetail);
+    const mapped = mapHenrikMatchDetail(parsedDetail, 'br');
+    expect(mapped.available).toBe(true);
+    expect(mapped.players[0]?.economy).toBeNull();
+    expect(mapped.rounds[0]?.plant?.site).toBeNull();
+
+    // Lista de sincronização (/v4/by-puuid/matches) continua intacta
+    const parsedList = HenrikMatchesV4ResponseSchema.parse({
+      status: 200,
+      data: [makeRawMatchPayload().data],
+    });
+    expect(parsedList.data).toHaveLength(1);
+  });
 });
 
 describe('GET /api/match/[region]/[matchId]', () => {
@@ -299,6 +415,10 @@ describe('GET /api/match/[region]/[matchId]', () => {
     const json1 = await res1.json();
     expect(json1.available).toBe(true);
     expect(json1.players).toHaveLength(10);
+    // Campos internos não devem vazar na API HTTP pública
+    expect(json1.players[0]).not.toHaveProperty('partyId');
+    expect(json1.rounds[0]).not.toHaveProperty('killsByPuuid');
+    expect(json1.rounds[0]).not.toHaveProperty('diedPuuids');
 
     const res2 = await callRoute('br', VALID_MATCH_ID, '10.0.0.3');
     expect(res2.status).toBe(200);

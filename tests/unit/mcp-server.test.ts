@@ -6,6 +6,7 @@ import type { AccountRow } from '@/db/schema';
 import type { AccountProfile, MatchPlayerRecord, MmrEvent, MmrSnapshot } from '@/domain/types';
 import { ProviderError, type ValorantDataProvider } from '@/providers/types';
 import { resetCircuitBreakerForTests } from '@/services/circuit-breaker.service';
+import { clearMatchDetailCacheForTests } from '@/services/match-detail.service';
 import { resetDashboardCachesForTests } from '@/services/player-dashboard.service';
 import { resetBackfillStateForTests } from '@/services/player-history.service';
 import { resetSyncStateForTests } from '@/services/player-sync.service';
@@ -97,6 +98,7 @@ vi.mock('@/db/repositories/snapshots.repo', async (importOriginal) => {
 
 function resetMcpTestState(): void {
   mockOverrides.clear();
+  clearMatchDetailCacheForTests();
   resetDashboardCachesForTests();
   resetSyncStateForTests();
   resetBackfillStateForTests();
@@ -289,14 +291,23 @@ describe('MCP protocol & route handler', () => {
         inputSchema: { properties?: Record<string, unknown>; required?: string[] };
         annotations: Record<string, unknown>;
       }>;
-      expect(tools.map((t) => t.name)).toEqual(['valorant_weekly_report']);
+      expect(tools.map((t) => t.name)).toEqual([
+        'valorant_weekly_report',
+        'valorant_player_overview',
+        'valorant_player_analytics',
+        'valorant_match_history',
+        'valorant_match_detail',
+      ]);
       expect(tools[0]?.inputSchema.required).toEqual(['region', 'name', 'tag']);
-      expect(tools[0]?.annotations).toEqual({
-        readOnlyHint: true,
-        destructiveHint: false,
-        idempotentHint: true,
-        openWorldHint: true,
-      });
+      for (const t of tools) {
+        expect(t.annotations).toEqual({
+          readOnlyHint: true,
+          destructiveHint: false,
+          idempotentHint: true,
+          openWorldHint: true,
+        });
+        expect(t.inputSchema.properties).toBeTruthy();
+      }
     }
 
     const unknownMethod = await handleMcpJsonRpcRequest({
@@ -1613,5 +1624,953 @@ describe('MCP backfill de lacuna entre sincronizações (fim de semana > 20 part
       expect(toolResult.structuredContent.stale).toBe(false);
       expect(toolResult.structuredContent.comparison.coverage.hasHistoryGap).toBe(false);
     }
+  });
+});
+
+describe('MCP full API tools (overview, analytics, history, detail, quota & security)', () => {
+  const MATCH_UUID_1 = '11111111-2222-4333-8444-555555555555';
+  const MATCH_UUID_2 = '22222222-3333-4444-8555-666666666666';
+  const MATCH_UUID_3 = '33333333-4444-4555-8666-777777777777';
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-23T15:00:00.000Z')); // 12:00 America/Sao_Paulo
+    resetMcpTestState();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    resetMcpTestState();
+  });
+
+  function setupStoredFullAccount(overrides?: {
+    lastSyncedAt?: Date;
+    matches?: MatchPlayerRecord[];
+    events?: MmrEvent[];
+  }) {
+    const storedAccount = makeDbAccountRow({
+      lastSyncedAt: overrides?.lastSyncedAt ?? new Date('2026-12-23T14:58:00.000Z'), // fresh (2m)
+    });
+
+    const m1: MatchPlayerRecord = {
+      ...makeStoredMatch(MATCH_UUID_1, '2026-12-23T13:30:00.000Z'), // today
+      mapName: 'Ascent',
+      agentName: 'Jett',
+      won: true,
+      kills: 24,
+      deaths: 12,
+      assists: 5,
+      score: 6000,
+      partyMembers: [{ puuid: 'puuid-duo-1', name: 'DuoFriend', tag: 'BR2' }],
+      roundStats: {
+        roundsCount: 20,
+        firstBloods: 4,
+        firstDeaths: 2,
+        kastRounds: 16,
+        clutchesWon: 1,
+        clutchesAttempted: 2,
+        plants: 2,
+        defuses: 1,
+        weaponKills: { Vandal: 18, Sheriff: 6 },
+      },
+    };
+    const m2: MatchPlayerRecord = {
+      ...makeStoredMatch(MATCH_UUID_2, '2026-12-22T21:00:00.000Z'), // yesterday
+      mapName: 'Bind',
+      agentName: 'Omen',
+      won: false,
+      roundsWon: 9,
+      roundsLost: 13,
+      kills: 14,
+      deaths: 16,
+      assists: 8,
+      score: 3800,
+      partyMembers: [],
+      roundStats: {
+        roundsCount: 22,
+        firstBloods: 1,
+        firstDeaths: 3,
+        kastRounds: 14,
+        clutchesWon: 0,
+        clutchesAttempted: 1,
+        plants: 1,
+        defuses: 0,
+        weaponKills: { Phantom: 10, Classic: 4 },
+      },
+    };
+    const m3: MatchPlayerRecord = {
+      ...makeStoredMatch(MATCH_UUID_3, '2026-12-21T20:00:00.000Z'),
+      queueId: 'unrated',
+      queueName: 'Unrated',
+      mapName: 'Haven',
+      agentName: 'Jett',
+      won: true,
+      kills: 20,
+      deaths: 10,
+      assists: 4,
+      score: 5000,
+      partyMembers: null,
+      roundStats: null,
+    };
+
+    const matches = overrides?.matches ?? [m1, m2, m3];
+    const events = overrides?.events ?? [
+      makeStoredEvent(MATCH_UUID_1, '2026-12-23T13:30:00.000Z', 1560, 18),
+      makeStoredEvent(MATCH_UUID_2, '2026-12-22T21:00:00.000Z', 1542, -16),
+    ];
+
+    const provider: ValorantDataProvider = {
+      name: 'henrikdev',
+      getAccountByRiotId: vi.fn().mockResolvedValue(makeAccountProfile()),
+      getAccountByPuuid: vi.fn().mockResolvedValue(makeAccountProfile()),
+      getCurrentMmr: vi.fn().mockResolvedValue(makeMmrSnapshot()),
+      getMmrHistory: vi.fn().mockResolvedValue(events),
+      getRecentMatches: vi.fn().mockResolvedValue(matches),
+      getStoredMmrHistory: vi.fn().mockResolvedValue([]),
+      getMatchDetail: vi.fn(),
+    };
+
+    overrideMock('@/providers/factory', () => ({ selectValorantProvider: () => provider }));
+    overrideMock('@/db/repositories/accounts.repo', () => ({
+      findAccountByLookup: vi.fn().mockResolvedValue(storedAccount),
+      upsertAccount: vi.fn().mockResolvedValue(storedAccount),
+      touchAccountManualSyncAt: vi.fn().mockResolvedValue(undefined),
+    }));
+    overrideMock('@/db/repositories/matches.repo', () => ({
+      getRecentMatchPlayerStats: vi.fn().mockImplementation((args: { queue: string }) =>
+        Promise.resolve(
+          args.queue === 'all'
+            ? matches
+            : matches.filter((m) => m.queueId.toLowerCase() === 'competitive'),
+        ),
+      ),
+      getMatchPlayerStatsSince: vi.fn().mockResolvedValue(
+        matches.filter((m) => m.queueId.toLowerCase() === 'competitive'),
+      ),
+      getCompetitiveMatchesWithPartyData: vi.fn().mockResolvedValue(
+        matches.filter((m) => m.queueId.toLowerCase() === 'competitive'),
+      ),
+      getCompetitiveMatchesForAnalytics: vi.fn().mockResolvedValue(
+        matches.filter((m) => m.queueId.toLowerCase() === 'competitive'),
+      ),
+      getOldestCompetitiveMatchPlayedAt: vi
+        .fn()
+        .mockResolvedValue(new Date('2026-12-01T00:00:00.000Z')),
+      getLatestCompetitiveMatch: vi.fn().mockResolvedValue(null),
+      upsertMatchesAndStats: vi.fn().mockResolvedValue(undefined),
+      findMatchById: vi.fn().mockResolvedValue(null),
+    }));
+    overrideMock('@/db/repositories/mmr.repo', () => ({
+      getRecentMmrEvents: vi.fn().mockResolvedValue(events),
+      getMmrEventsSince: vi.fn().mockResolvedValue(events),
+      getMmrEventsByMatchIds: vi.fn().mockResolvedValue([]),
+      upsertMmrEvents: vi.fn().mockResolvedValue(undefined),
+    }));
+    overrideMock('@/db/repositories/locks.repo', () => ({
+      acquireDbSyncLock: vi.fn().mockResolvedValue(true),
+      releaseDbSyncLock: vi.fn().mockResolvedValue(undefined),
+      consumeDbRateLimit: vi.fn().mockResolvedValue(null),
+      consumeDbHenrikQuota: vi.fn().mockResolvedValue(null),
+      getDbProviderHealth: vi.fn().mockResolvedValue(null),
+      upsertDbProviderHealth: vi.fn().mockResolvedValue(undefined),
+    }));
+    overrideMock('@/db/repositories/snapshots.repo', () => ({
+      upsertDailySnapshot: vi.fn().mockResolvedValue(undefined),
+    }));
+
+    return { storedAccount, provider, matches, events };
+  }
+
+  it('valorant_weekly_report preserva retrocompatibilidade e inclui matchId aditivo em matches.items', async () => {
+    setupStoredFullAccount();
+    const { handleMcpJsonRpcRequest } = await import('@/server/mcp/server');
+
+    const res = await handleMcpJsonRpcRequest({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: {
+        name: 'valorant_weekly_report',
+        arguments: { region: 'br', name: 'AstraPlayer', tag: 'BR1' },
+      },
+    });
+
+    expect(res.kind).toBe('response');
+    if (res.kind === 'response') {
+      const toolResult = (res.body as RpcBody).result as {
+        isError: boolean;
+        structuredContent: {
+          matches: { items: Array<{ matchId: string; map: string; kda: string }> };
+        };
+      };
+      expect(toolResult.isError).toBe(false);
+      expect(toolResult.structuredContent.matches.items.length).toBeGreaterThanOrEqual(2);
+      expect(toolResult.structuredContent.matches.items[0]?.matchId).toBe(MATCH_UUID_1);
+      expect(toolResult.structuredContent.matches.items[0]?.map).toBe('Ascent');
+    }
+  });
+
+  it('valorant_player_overview respeita sections, calcula deltasVsOverview e suporta sync=cache_only', async () => {
+    const { provider } = setupStoredFullAccount({
+      lastSyncedAt: new Date('2026-12-23T10:00:00.000Z'), // stale (5h)
+    });
+    const { handleMcpJsonRpcRequest } = await import('@/server/mcp/server');
+
+    // 1. cache_only não chama provider mesmo estando stale
+    const cachedRes = await handleMcpJsonRpcRequest({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: {
+        name: 'valorant_player_overview',
+        arguments: {
+          region: 'br',
+          name: 'AstraPlayer',
+          tag: 'BR1',
+          sync: 'cache_only',
+        },
+      },
+    });
+    expect(provider.getCurrentMmr).not.toHaveBeenCalled();
+    expect(cachedRes.kind).toBe('response');
+    if (cachedRes.kind === 'response') {
+      const toolResult = (cachedRes.body as RpcBody).result as {
+        isError: boolean;
+        structuredContent: Record<string, unknown>;
+      };
+      expect(toolResult.isError).toBe(false);
+      const data = toolResult.structuredContent;
+      expect((data.meta as { stale: boolean }).stale).toBe(true);
+      expect(data.rank).toBeTruthy();
+      expect(data.todaySummary).toBeTruthy();
+      expect(
+        (data.todaySummary as { deltasVsOverview: { kd: number | null; acs: number | null } })
+          .deltasVsOverview.kd,
+      ).not.toBeNull();
+      expect(data.rrTimeline).toBeTruthy();
+      expect(data.overview).toBeTruthy();
+      expect(data.rrHistory).toBeUndefined(); // opt-in
+      expect(data.account).not.toHaveProperty('puuid');
+    }
+
+    // 2. Com sections=['rr_history'], retorna somente rrHistory
+    const histRes = await handleMcpJsonRpcRequest({
+      jsonrpc: '2.0',
+      id: 2,
+      method: 'tools/call',
+      params: {
+        name: 'valorant_player_overview',
+        arguments: {
+          region: 'br',
+          name: 'AstraPlayer',
+          tag: 'BR1',
+          sections: ['rr_history'],
+          rrHistoryLimit: 5,
+          sync: 'cache_only',
+        },
+      },
+    });
+    if (histRes.kind === 'response') {
+      const data = ((histRes.body as RpcBody).result as { structuredContent: Record<string, unknown> })
+        .structuredContent;
+      expect(data.rank).toBeUndefined();
+      expect(data.todaySummary).toBeUndefined();
+      expect(Array.isArray(data.rrHistory)).toBe(true);
+    }
+
+    // 3. cache_only sem conta no DB/memória retorna erro acionável sem chamar provider
+    overrideMock('@/db/repositories/accounts.repo', () => ({
+      findAccountByLookup: vi.fn().mockResolvedValue(null),
+      upsertAccount: vi.fn(),
+      touchAccountManualSyncAt: vi.fn(),
+    }));
+    const missRes = await handleMcpJsonRpcRequest({
+      jsonrpc: '2.0',
+      id: 3,
+      method: 'tools/call',
+      params: {
+        name: 'valorant_player_overview',
+        arguments: {
+          region: 'br',
+          name: 'UnknownUser',
+          tag: 'BR9',
+          sync: 'cache_only',
+        },
+      },
+    });
+    expect(provider.getAccountByRiotId).not.toHaveBeenCalled();
+    if (missRes.kind === 'response') {
+      const toolResult = (missRes.body as RpcBody).result as {
+        isError: boolean;
+        content: { text: string }[];
+      };
+      expect(toolResult.isError).toBe(true);
+      expect(toolResult.content[0]?.text).toContain('sync: "auto"');
+    }
+  });
+
+  it('valorant_player_analytics retorna as 6 secoes, acopla bestAgent em maps e filtra por sections', async () => {
+    const extraAscent1: MatchPlayerRecord = {
+      ...makeStoredMatch('44444444-5555-4666-8777-888888888888', '2026-12-20T18:00:00.000Z'),
+      mapName: 'Ascent',
+      agentName: 'Jett',
+      won: true,
+    };
+    const extraAscent2: MatchPlayerRecord = {
+      ...makeStoredMatch('55555555-6666-4777-8888-999999999999', '2026-12-19T18:00:00.000Z'),
+      mapName: 'Ascent',
+      agentName: 'Jett',
+      won: true,
+    };
+    const base = setupStoredFullAccount();
+    setupStoredFullAccount({ matches: [...base.matches, extraAscent1, extraAscent2] });
+    const { handleMcpJsonRpcRequest } = await import('@/server/mcp/server');
+
+    const fullRes = await handleMcpJsonRpcRequest({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: {
+        name: 'valorant_player_analytics',
+        arguments: { region: 'br', name: 'AstraPlayer', tag: 'BR1', sync: 'cache_only' },
+      },
+    });
+    expect(fullRes.kind).toBe('response');
+    if (fullRes.kind === 'response') {
+      const toolResult = (fullRes.body as RpcBody).result as {
+        isError: boolean;
+        structuredContent: Record<string, unknown>;
+      };
+      expect(toolResult.isError).toBe(false);
+      const data = toolResult.structuredContent;
+      expect(data.agents).toBeTruthy();
+      expect(data.maps).toBeTruthy();
+      const mapItems = (
+        data.maps as {
+          items: Array<{ mapName: string; bestAgent: unknown; bestAgentSmallSample: boolean }>;
+        }
+      ).items;
+      const ascent = mapItems.find((m) => m.mapName === 'Ascent');
+      const bind = mapItems.find((m) => m.mapName === 'Bind');
+      expect(ascent?.bestAgent).toMatchObject({ agentName: 'Jett' });
+      expect(ascent?.bestAgentSmallSample).toBe(false);
+      expect(bind?.bestAgent).toBeNull();
+      expect(bind?.bestAgentSmallSample).toBe(true);
+      expect((data.personalRecords as { mostKills: { matchId: string } }).mostKills.matchId).toBe(
+        MATCH_UUID_1,
+      );
+      expect((data.partyStats as { duos: unknown[] }).duos.length).toBe(1);
+      expect(data.timePerformance).toBeTruthy();
+      expect((data.roundStats as { firstBloods: number }).firstBloods).toBe(5);
+    }
+
+    const partialRes = await handleMcpJsonRpcRequest({
+      jsonrpc: '2.0',
+      id: 2,
+      method: 'tools/call',
+      params: {
+        name: 'valorant_player_analytics',
+        arguments: {
+          region: 'br',
+          name: 'AstraPlayer',
+          tag: 'BR1',
+          sections: ['maps', 'records'],
+          sync: 'cache_only',
+        },
+      },
+    });
+    if (partialRes.kind === 'response') {
+      const data = (
+        (partialRes.body as RpcBody).result as { structuredContent: Record<string, unknown> }
+      ).structuredContent;
+      expect(data.maps).toBeTruthy();
+      expect(data.personalRecords).toBeTruthy();
+      expect(data.agents).toBeUndefined();
+      expect(data.partyStats).toBeUndefined();
+      expect(data.timePerformance).toBeUndefined();
+      expect(data.roundStats).toBeUndefined();
+    }
+  });
+
+  it('valorant_match_history suporta paginacao, filtros (onlyToday, map, agent, result, queue=all) e matchId', async () => {
+    setupStoredFullAccount();
+    const { handleMcpJsonRpcRequest } = await import('@/server/mcp/server');
+
+    // queue=all com paginação limit=1, offset=0
+    const page1 = await handleMcpJsonRpcRequest({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: {
+        name: 'valorant_match_history',
+        arguments: {
+          region: 'br',
+          name: 'AstraPlayer',
+          tag: 'BR1',
+          queue: 'all',
+          limit: 1,
+          offset: 0,
+          sync: 'cache_only',
+        },
+      },
+    });
+    if (page1.kind === 'response') {
+      const data = (
+        (page1.body as RpcBody).result as {
+          structuredContent: {
+            pagination: {
+              totalMatched: number;
+              returnedCount: number;
+              hasMore: boolean;
+              nextOffset: number | null;
+            };
+            matches: Array<{ matchId: string; result: string; kda: string }>;
+          };
+        }
+      ).structuredContent;
+      expect(data.pagination).toMatchObject({
+        totalMatched: 3,
+        returnedCount: 1,
+        hasMore: true,
+        nextOffset: 1,
+      });
+      expect(data.matches[0]?.matchId).toBe(MATCH_UUID_1);
+      expect(data.matches[0]?.result).toBe('win');
+      expect(data.matches[0]?.kda).toBe('24/12/5');
+    }
+
+    // Filtro onlyToday + map + agent + result
+    const filtered = await handleMcpJsonRpcRequest({
+      jsonrpc: '2.0',
+      id: 2,
+      method: 'tools/call',
+      params: {
+        name: 'valorant_match_history',
+        arguments: {
+          region: 'br',
+          name: 'AstraPlayer',
+          tag: 'BR1',
+          onlyToday: true,
+          map: 'ascent',
+          agent: 'jett',
+          result: 'win',
+          sync: 'cache_only',
+        },
+      },
+    });
+    if (filtered.kind === 'response') {
+      const data = (
+        (filtered.body as RpcBody).result as {
+          structuredContent: {
+            pagination: { totalMatched: number; hasMore: boolean; nextOffset: number | null };
+            matches: Array<{ matchId: string }>;
+          };
+        }
+      ).structuredContent;
+      expect(data.pagination.totalMatched).toBe(1);
+      expect(data.pagination.hasMore).toBe(false);
+      expect(data.pagination.nextOffset).toBeNull();
+      expect(data.matches[0]?.matchId).toBe(MATCH_UUID_1);
+    }
+  });
+
+  it('valorant_match_detail separa player/teammates (com inSameParty)/opponents, protege privacidade, suporta fallback por puuid e anti-proxy', async () => {
+    const { mapHenrikMatchDetail } = await import('@/providers/henrikdev/mappers');
+    const { HenrikMatchV4ResponseSchema } = await import('@/providers/henrikdev/schemas');
+
+    const rawPlayers = [
+      // Red team (target + 1 party teammate + 3 solo teammates)
+      {
+        puuid: 'puuid-astra-1',
+        name: 'OldAstraNick',
+        tag: 'BR1',
+        party_id: 'party-secret-xyz',
+        team_id: 'Red',
+        agent: { id: 'ag-1', name: 'Jett' },
+        tier: { id: 18, name: 'Diamond 1' },
+        stats: { score: 6000, kills: 24, deaths: 12, assists: 5, headshots: 15, bodyshots: 30, legshots: 5, damage: { dealt: 3800, received: 2100 } },
+        economy: { loadout_value: { average: 4200 }, spent: { average: 3100 } },
+      },
+      {
+        puuid: 'puuid-red-2',
+        name: 'PartyMate',
+        tag: 'BR2',
+        party_id: 'party-secret-xyz',
+        team_id: 'Red',
+        agent: { id: 'ag-2', name: 'Omen' },
+        tier: { id: 17, name: 'Platinum 3' },
+        stats: { score: 4500, kills: 16, deaths: 14, assists: 9, headshots: 10, bodyshots: 30, legshots: 10, damage: { dealt: 2900, received: 2400 } },
+      },
+      ...[3, 4, 5].map((i) => ({
+        puuid: `puuid-red-${i}`,
+        name: `RedSolo${i}`,
+        tag: `BR${i}`,
+        party_id: `party-other-${i}`,
+        team_id: 'Red',
+        agent: { id: `ag-${i}`, name: 'Sova' },
+        tier: { id: 16, name: 'Platinum 2' },
+        stats: { score: 3000 + i * 200, kills: 10 + i, deaths: 14, assists: 4, headshots: 8, bodyshots: 25, legshots: 7, damage: { dealt: 2200, received: 2400 } },
+      })),
+      ...[1, 2, 3, 4, 5].map((i) => ({
+        puuid: `puuid-blue-${i}`,
+        name: `BlueOpp${i}`,
+        tag: `NA${i}`,
+        party_id: `party-blue-${i}`,
+        team_id: 'Blue',
+        agent: { id: `ag-b-${i}`, name: 'Clove' },
+        tier: { id: 17, name: 'Platinum 3' },
+        stats: { score: 3200 + i * 200, kills: 11 + i, deaths: 16, assists: 3, headshots: 9, bodyshots: 26, legshots: 5, damage: { dealt: 2300, received: 2800 } },
+      })),
+    ];
+
+    const mappedDetail = mapHenrikMatchDetail(
+      HenrikMatchV4ResponseSchema.parse({
+        status: 200,
+        data: {
+          metadata: {
+            match_id: MATCH_UUID_1,
+            map: { id: 'map-ascent', name: 'Ascent' },
+            game_length_in_ms: 2_100_000,
+            started_at: '2026-12-23T13:30:00.000Z',
+            is_completed: true,
+            queue: { id: 'competitive', name: 'Competitive' },
+            region: 'br',
+          },
+          teams: [
+            { team_id: 'Red', won: true, rounds: { won: 13, lost: 7 } },
+            { team_id: 'Blue', won: false, rounds: { won: 7, lost: 13 } },
+          ],
+          players: rawPlayers,
+          kills: [
+            {
+              round: 0,
+              time_in_round_in_ms: 15000,
+              killer: { puuid: 'puuid-astra-1', team: 'Red' },
+              victim: { puuid: 'puuid-blue-1', team: 'Blue' },
+              weapon: { name: 'Vandal' },
+            },
+          ],
+          rounds: [
+            {
+              id: 0,
+              winning_team: 'Red',
+              result: 'Bomb detonated',
+              plant: { player: { puuid: 'puuid-astra-1', team: 'Red' }, site: 'A' },
+            },
+          ],
+        },
+      }),
+      'br',
+    );
+
+    const { provider } = setupStoredFullAccount();
+    const getMatchDetailMock = vi.fn().mockResolvedValue(mappedDetail);
+    provider.getMatchDetail = getMatchDetailMock;
+    const findMatchByIdMock = vi.fn().mockImplementation((id: string) =>
+      Promise.resolve(
+        id === MATCH_UUID_1 ? { matchId: MATCH_UUID_1, region: 'br', mapName: 'Ascent' } : null,
+      ),
+    );
+    overrideMock('@/db/repositories/matches.repo', () => ({
+      findMatchById: findMatchByIdMock,
+      getRecentMatchPlayerStats: vi.fn().mockResolvedValue([]),
+      getMatchPlayerStatsSince: vi.fn().mockResolvedValue([]),
+      getCompetitiveMatchesWithPartyData: vi.fn().mockResolvedValue([]),
+      getCompetitiveMatchesForAnalytics: vi.fn().mockResolvedValue([]),
+      getOldestCompetitiveMatchPlayedAt: vi.fn().mockResolvedValue(null),
+      getLatestCompetitiveMatch: vi.fn().mockResolvedValue(null),
+      upsertMatchesAndStats: vi.fn(),
+    }));
+
+    const { handleMcpJsonRpcRequest } = await import('@/server/mcp/server');
+
+    // 1. Anti-proxy: matchId fora do DB -> isError=true, 0 chamadas ao provider
+    const unknownRes = await handleMcpJsonRpcRequest({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: {
+        name: 'valorant_match_detail',
+        arguments: { region: 'br', matchId: MATCH_UUID_2 },
+      },
+    });
+    expect(getMatchDetailMock).not.toHaveBeenCalled();
+    if (unknownRes.kind === 'response') {
+      const toolResult = (unknownRes.body as RpcBody).result as {
+        isError: boolean;
+        content: { text: string }[];
+      };
+      expect(toolResult.isError).toBe(true);
+      expect(toolResult.content[0]?.text).toContain('valorant_match_history');
+    }
+
+    // 2. Com name+tag atual (AstraPlayer#BR1, nick mudou de OldAstraNick#BR1) -> fallback leve via DB puuid!
+    const withPerspective = await handleMcpJsonRpcRequest({
+      jsonrpc: '2.0',
+      id: 2,
+      method: 'tools/call',
+      params: {
+        name: 'valorant_match_detail',
+        arguments: {
+          region: 'br',
+          matchId: MATCH_UUID_1,
+          name: 'AstraPlayer',
+          tag: 'BR1',
+        },
+      },
+    });
+    expect(getMatchDetailMock).toHaveBeenCalledTimes(1);
+    expect(provider.getAccountByRiotId).not.toHaveBeenCalled();
+    if (withPerspective.kind === 'response') {
+      const toolResult = (withPerspective.body as RpcBody).result as {
+        isError: boolean;
+        content: { text: string }[];
+        structuredContent: {
+          perspective: { found: boolean; team: string; result: string; scoreLine: string };
+          player: { riotId: string; tierName: string; kd: number; economy: { avgLoadoutValue: number } };
+          teammates: Array<{ riotId: string; inSameParty: boolean | null }>;
+          opponents: Array<{ riotId: string }>;
+          roundsIncluded: boolean;
+          rounds: Array<{
+            roundNumber: number;
+            plant: { site: string } | null;
+            firstBlood: { weapon: string } | null;
+            targetPlayerKills: number | null;
+          }>;
+        };
+      };
+      expect(toolResult.isError).toBe(false);
+      const data = toolResult.structuredContent;
+      expect(data.perspective).toMatchObject({
+        found: true,
+        team: 'Red',
+        result: 'win',
+        scoreLine: '13-7',
+      });
+      expect(data.player.riotId).toBe('OldAstraNick#BR1');
+      expect(data.player.tierName).toBe('Diamond 1');
+      expect(data.player.kd).toBe(2);
+      expect(data.player.economy.avgLoadoutValue).toBe(4200);
+      expect(data.teammates).toHaveLength(4);
+      expect(data.teammates.find((t) => t.riotId === 'PartyMate#BR2')?.inSameParty).toBe(true);
+      expect(data.teammates.find((t) => t.riotId === 'RedSolo3#BR3')?.inSameParty).toBe(false);
+      expect(data.opponents).toHaveLength(5);
+      expect(data.roundsIncluded).toBe(true);
+      expect(data.rounds[0]?.plant?.site).toBe('A');
+      expect(data.rounds[0]?.firstBlood?.weapon).toBe('Vandal');
+      expect(data.rounds[0]?.targetPlayerKills).toBe(1);
+
+      // Privacidade: nenhum puuid ou partyId cru pode vazar no JSON retornado
+      const serialized = toolResult.content[0]!.text;
+      expect(serialized).not.toContain('puuid-astra-1');
+      expect(serialized).not.toContain('puuid-red-2');
+      expect(serialized).not.toContain('party-secret-xyz');
+      expect(serialized).not.toContain('"puuid"');
+      expect(serialized).not.toContain('"partyId"');
+    }
+
+    // 3. Sem name/tag/puuid + includeRounds=false
+    const noPerspective = await handleMcpJsonRpcRequest({
+      jsonrpc: '2.0',
+      id: 3,
+      method: 'tools/call',
+      params: {
+        name: 'valorant_match_detail',
+        arguments: { region: 'br', matchId: MATCH_UUID_1, includeRounds: false },
+      },
+    });
+    if (noPerspective.kind === 'response') {
+      const data = (
+        (noPerspective.body as RpcBody).result as {
+          structuredContent: {
+            perspective: unknown;
+            player: unknown;
+            playersByTeam: { Red: unknown[]; Blue: unknown[] };
+            roundsIncluded: boolean;
+            rounds: unknown[];
+          };
+        }
+      ).structuredContent;
+      expect(data.perspective).toBeNull();
+      expect(data.player).toBeNull();
+      expect(data.playersByTeam.Red).toHaveLength(5);
+      expect(data.playersByTeam.Blue).toHaveLength(5);
+      expect(data.roundsIncluded).toBe(false);
+      expect(data.rounds).toEqual([]);
+    }
+
+    // 4. Jogador ausente na partida -> perspective.found = false
+    overrideMock('@/db/repositories/accounts.repo', () => ({
+      findAccountByLookup: vi.fn().mockResolvedValue(null),
+      upsertAccount: vi.fn(),
+      touchAccountManualSyncAt: vi.fn(),
+    }));
+    const notInMatch = await handleMcpJsonRpcRequest({
+      jsonrpc: '2.0',
+      id: 4,
+      method: 'tools/call',
+      params: {
+        name: 'valorant_match_detail',
+        arguments: {
+          region: 'br',
+          matchId: MATCH_UUID_1,
+          name: 'OtherGuy',
+          tag: '999',
+        },
+      },
+    });
+    if (notInMatch.kind === 'response') {
+      const data = (
+        (notInMatch.body as RpcBody).result as {
+          structuredContent: { perspective: { found: boolean; note: string } };
+        }
+      ).structuredContent;
+      expect(data.perspective.found).toBe(false);
+      expect(data.perspective.note).toContain('não encontrado');
+    }
+  });
+
+  it('valida tipos number, boolean, array e name sem tag em pt-BR', async () => {
+    const { handleMcpJsonRpcRequest } = await import('@/server/mcp/server');
+
+    const badNumber = await handleMcpJsonRpcRequest({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: {
+        name: 'valorant_player_overview',
+        arguments: { region: 'br', name: 'AstraPlayer', tag: 'BR1', windowSize: 'vinte' },
+      },
+    });
+    if (badNumber.kind === 'response') {
+      const text = ((badNumber.body as RpcBody).result as { content: { text: string }[] })
+        .content[0]!.text;
+      expect(text).toContain('número válido');
+    }
+
+    const badBool = await handleMcpJsonRpcRequest({
+      jsonrpc: '2.0',
+      id: 2,
+      method: 'tools/call',
+      params: {
+        name: 'valorant_match_history',
+        arguments: { region: 'br', name: 'AstraPlayer', tag: 'BR1', onlyToday: 'sim' },
+      },
+    });
+    if (badBool.kind === 'response') {
+      const text = ((badBool.body as RpcBody).result as { content: { text: string }[] })
+        .content[0]!.text;
+      expect(text).toContain('booleano');
+    }
+
+    const badArray = await handleMcpJsonRpcRequest({
+      jsonrpc: '2.0',
+      id: 3,
+      method: 'tools/call',
+      params: {
+        name: 'valorant_player_analytics',
+        arguments: { region: 'br', name: 'AstraPlayer', tag: 'BR1', sections: 'maps' },
+      },
+    });
+    if (badArray.kind === 'response') {
+      const text = ((badArray.body as RpcBody).result as { content: { text: string }[] })
+        .content[0]!.text;
+      expect(text).toContain('lista válida');
+    }
+
+    const nameWithoutTag = await handleMcpJsonRpcRequest({
+      jsonrpc: '2.0',
+      id: 4,
+      method: 'tools/call',
+      params: {
+        name: 'valorant_match_detail',
+        arguments: { region: 'br', matchId: MATCH_UUID_1, name: 'AstraPlayer' },
+      },
+    });
+    if (nameWithoutTag.kind === 'response') {
+      const res = (nameWithoutTag.body as RpcBody).result as {
+        isError: boolean;
+        content: { text: string }[];
+      };
+      expect(res.isError).toBe(true);
+      expect(res.content[0]?.text).toContain('Informe name e tag juntos');
+    }
+  });
+
+  it('COTA CRITICA: valorant_match_detail roda sob category=detail (10/min por IP) preservando reserva de profile', async () => {
+    const { consumeHenrikGlobalQuota, getHenrikQuotaContext } = await import(
+      '@/services/rate-limit.service'
+    );
+    const { handleMcpJsonRpcRequest } = await import('@/server/mcp/server');
+
+    const observedDetailCategories: Array<string | undefined> = [];
+    const observedProfileCategories: Array<string | undefined> = [];
+
+    const provider: ValorantDataProvider = {
+      name: 'henrikdev',
+      getAccountByRiotId: vi.fn().mockImplementation(async () => {
+        observedProfileCategories.push(getHenrikQuotaContext()?.category);
+        const quota = await consumeHenrikGlobalQuota();
+        if (!quota.allowed) {
+          throw new ProviderError('LOCAL_QUOTA_EXCEEDED', 'Quota exceeded', {
+            statusCode: 429,
+            retryAfterSec: quota.retryAfterSec,
+          });
+        }
+        return makeAccountProfile();
+      }),
+      getAccountByPuuid: vi.fn().mockResolvedValue(makeAccountProfile()),
+      getCurrentMmr: vi.fn().mockImplementation(async () => {
+        observedProfileCategories.push(getHenrikQuotaContext()?.category);
+        const quota = await consumeHenrikGlobalQuota();
+        if (!quota.allowed) {
+          throw new ProviderError('LOCAL_QUOTA_EXCEEDED', 'Quota exceeded', {
+            statusCode: 429,
+            retryAfterSec: quota.retryAfterSec,
+          });
+        }
+        return makeMmrSnapshot();
+      }),
+      getMmrHistory: vi.fn().mockResolvedValue([]),
+      getRecentMatches: vi.fn().mockResolvedValue([]),
+      getStoredMmrHistory: vi.fn().mockResolvedValue([]),
+      getMatchDetail: vi.fn().mockImplementation(async ({ matchId }: { matchId: string }) => {
+        observedDetailCategories.push(getHenrikQuotaContext()?.category);
+        const quota = await consumeHenrikGlobalQuota();
+        if (!quota.allowed) {
+          throw new ProviderError('LOCAL_QUOTA_EXCEEDED', 'Quota exceeded', {
+            statusCode: 429,
+            retryAfterSec: quota.retryAfterSec,
+          });
+        }
+        return {
+          matchId,
+          region: 'br' as const,
+          available: true,
+          isIncomplete: false,
+          mapName: 'Ascent',
+          roundsPlayed: 20,
+          teams: [
+            { team: 'Red' as const, won: true, roundsWon: 13, roundsLost: 7 },
+            { team: 'Blue' as const, won: false, roundsWon: 7, roundsLost: 13 },
+          ],
+          players: [],
+          rounds: [],
+        };
+      }),
+    };
+
+    const staleAccount = makeDbAccountRow({
+      lastSyncedAt: new Date('2026-12-23T10:00:00.000Z'),
+    });
+
+    overrideMock('@/providers/factory', () => ({ selectValorantProvider: () => provider }));
+    overrideMock('@/db/repositories/accounts.repo', () => ({
+      findAccountByLookup: vi.fn().mockResolvedValue(staleAccount),
+      upsertAccount: vi.fn().mockResolvedValue(staleAccount),
+      touchAccountManualSyncAt: vi.fn().mockResolvedValue(undefined),
+    }));
+    overrideMock('@/db/repositories/matches.repo', () => ({
+      findMatchById: vi.fn().mockImplementation((id: string) =>
+        Promise.resolve({ matchId: id, region: 'br', mapName: 'Ascent' }),
+      ),
+      getRecentMatchPlayerStats: vi.fn().mockResolvedValue([]),
+      getMatchPlayerStatsSince: vi.fn().mockResolvedValue([]),
+      getCompetitiveMatchesWithPartyData: vi.fn().mockResolvedValue([]),
+      getCompetitiveMatchesForAnalytics: vi.fn().mockResolvedValue([]),
+      getOldestCompetitiveMatchPlayedAt: vi.fn().mockResolvedValue(null),
+      getLatestCompetitiveMatch: vi.fn().mockResolvedValue(null),
+      upsertMatchesAndStats: vi.fn().mockResolvedValue(undefined),
+    }));
+    overrideMock('@/db/repositories/mmr.repo', () => ({
+      getRecentMmrEvents: vi.fn().mockResolvedValue([]),
+      getMmrEventsSince: vi.fn().mockResolvedValue([]),
+      getMmrEventsByMatchIds: vi.fn().mockResolvedValue([]),
+      upsertMmrEvents: vi.fn().mockResolvedValue(undefined),
+    }));
+    overrideMock('@/db/repositories/locks.repo', () => ({
+      acquireDbSyncLock: vi.fn().mockResolvedValue(true),
+      releaseDbSyncLock: vi.fn().mockResolvedValue(undefined),
+      consumeDbRateLimit: vi.fn().mockResolvedValue(null),
+      consumeDbHenrikQuota: vi.fn().mockResolvedValue(null),
+      getDbProviderHealth: vi.fn().mockResolvedValue(null),
+      upsertDbProviderHealth: vi.fn().mockResolvedValue(undefined),
+    }));
+    overrideMock('@/db/repositories/snapshots.repo', () => ({
+      upsertDailySnapshot: vi.fn().mockResolvedValue(undefined),
+    }));
+
+    const clientIp = '203.0.113.77';
+
+    // 10 chamadas distintas de valorant_match_detail passam (teto por IP de detail = 10/min)
+    for (let i = 1; i <= 10; i++) {
+      const uuid = `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`;
+      const ok = await handleMcpJsonRpcRequest(
+        {
+          jsonrpc: '2.0',
+          id: i,
+          method: 'tools/call',
+          params: { name: 'valorant_match_detail', arguments: { region: 'br', matchId: uuid } },
+        },
+        { clientIp },
+      );
+      expect(ok.kind).toBe('response');
+      if (ok.kind === 'response') {
+        expect(((ok.body as RpcBody).result as { isError: boolean }).isError).toBe(false);
+      }
+    }
+
+    // 11ª chamada de valorant_match_detail do mesmo IP é barrada pelo teto de 10/min de detail
+    const blockedDetail = await handleMcpJsonRpcRequest(
+      {
+        jsonrpc: '2.0',
+        id: 11,
+        method: 'tools/call',
+        params: {
+          name: 'valorant_match_detail',
+          arguments: { region: 'br', matchId: '00000000-0000-4000-8000-000000000011' },
+        },
+      },
+      { clientIp },
+    );
+    expect(blockedDetail.kind).toBe('response');
+    if (blockedDetail.kind === 'response') {
+      const res = (blockedDetail.body as RpcBody).result as {
+        isError: boolean;
+        content: { text: string }[];
+      };
+      expect(res.isError).toBe(true);
+      expect(res.content[0]?.text).toContain('Limite temporário de consultas');
+    }
+
+    // Enquanto isso, valorant_player_overview (category=profile, teto 15/min por IP) AINDA consegue sincronizar usando a reserva!
+    const profileAllowed = await handleMcpJsonRpcRequest(
+      {
+        jsonrpc: '2.0',
+        id: 12,
+        method: 'tools/call',
+        params: {
+          name: 'valorant_player_overview',
+          arguments: { region: 'br', name: 'AstraPlayer', tag: 'BR1', sync: 'auto' },
+        },
+      },
+      { clientIp },
+    );
+    expect(profileAllowed.kind).toBe('response');
+    if (profileAllowed.kind === 'response') {
+      const res = (profileAllowed.body as RpcBody).result as {
+        isError: boolean;
+        structuredContent: { meta: { dataSource: string; stale: boolean } };
+      };
+      expect(res.isError).toBe(false);
+      expect(res.structuredContent.meta.dataSource).toBe('synced');
+      expect(res.structuredContent.meta.stale).toBe(false);
+    }
+
+    expect(observedDetailCategories.every((c) => c === 'detail')).toBe(true);
+    expect(observedDetailCategories.length).toBe(11);
+    expect(observedProfileCategories.every((c) => c === 'profile')).toBe(true);
+    expect(observedProfileCategories.length).toBeGreaterThanOrEqual(1);
   });
 });

@@ -63,11 +63,16 @@ Aplicação web pública para acompanhar o **Resumo de Hoje** (saldo de RR ganho
 
 ## Servidor MCP (somente leitura)
 
-O ValPulse expõe um endpoint MCP stateless (Streamable HTTP, JSON-RPC 2.0) em `POST /api/mcp` sem autenticação (mesmos dados públicos de `GET /api/player/...`), pensado para automações e briefings diários.
+O ValPulse expõe um endpoint MCP stateless (Streamable HTTP, JSON-RPC 2.0) em `POST /api/mcp` sem autenticação (mesmos dados públicos dos endpoints `GET`), pensado para assistentes de IA, automações e briefings diários.
 
 - **Métodos JSON-RPC suportados:** `initialize`, `notifications/*` (`202`), `ping`, `tools/list`, `tools/call`.
-- **Métodos HTTP:** apenas `POST` (`GET` e `DELETE` retornam `405`). Corpo limitado a 16 KB, `Cache-Control: no-store` e rate limit por IP (`429` com `Retry-After`), mantendo também o limite de cold miss.
-- **Ferramenta disponível (`valorant_weekly_report`):** recebe `{ region, name, tag }` (validados pelos mesmos schemas de Riot ID), aguarda a sincronização respeitando TTL/lock/cooldown/circuit breaker (retornando dados salvos com `stale: true` se o sync falhar) e devolve em `America/Sao_Paulo`: rank/RR atual, `dailyRr` dos últimos 7 dias completos (mais hoje marcado como parcial, com `rrNet: null` quando não há evento de RR), até 40 partidas competitivas e comparação dos últimos 7 dias completos contra os 7 anteriores (sem remakes, exigindo ao menos 3 partidas por janela).
+- **Métodos HTTP:** apenas `POST` (`GET` e `DELETE` retornam `405`). Corpo limitado a 16 KB, `Cache-Control: no-store` e rate limit por IP (`30 req/min`, `429` com `Retry-After`), mantendo também o limite de cold miss e a reserva de cota HenrikDev por categoria (`profile` vs `detail`).
+- **Ferramentas disponíveis (5 tools `valorant_*`, todas `readOnlyHint: true`):**
+  1. **`valorant_weekly_report`** (`profile`): relatório competitivo semanal em `America/Sao_Paulo` — rank/RR atual, `dailyRr` dos últimos 7 dias completos (mais hoje parcial, `rrNet: null` quando sem eventos), até 40 partidas competitivas (com `matchId`) e comparativo 7d vs 7d anteriores.
+  2. **`valorant_player_overview`** (`profile`): estado atual da conta — perfil, elo/RR atual e pico, Resumo de Hoje (com `deltasVsOverview`), linha do tempo diária 7d, Overview KPIs (`windowSize` 5–100) e série `rr_history` opt-in (`sections`, `sync: "auto" | "cache_only"`).
+  3. **`valorant_player_analytics`** (`profile`): análises consolidadas — desempenho por agente, desempenho por mapa já acoplado a `bestAgent` / `bestAgentSmallSample`, recordes pessoais (com `matchId`), melhores duos/trios/squads (`party_stats`), desempenho por horário/dia da semana (`time_performance`) e estatísticas por round + Top 5 armas (`round_stats`).
+  4. **`valorant_match_history`** (`profile`): histórico paginado (`limit` 1–100, `offset` 0–99) e filtrável (`queue`, `onlyToday`, `map`, `agent`, `result`), retornando `matchId` explícito para encadear com `valorant_match_detail`.
+  5. **`valorant_match_detail`** (`detail`, teto `16/min` global e `10/min` por IP): detalhe completo de uma partida já sincronizada no banco (anti-proxy: `matchId` fora do DB retorna erro sem chamar a API externa) — placar, 10 jogadores separados em `player`, `teammates` (com `inSameParty`) e `opponents` ao informar `name`+`tag` (ou `puuid`), elo, K/D, dano, economia, FB/FD, KAST%, clutches, plants/defuses e timeline round a round (`includeRounds`). Nenhum `puuid` ou `partyId` cru vaza na resposta.
 
 Exemplo de chamada `tools/call`:
 

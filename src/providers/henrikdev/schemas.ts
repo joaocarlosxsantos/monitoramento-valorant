@@ -266,8 +266,82 @@ export const HenrikMatchesV4ResponseSchema = z.object({
   data: z.array(HenrikMatchItemV4Schema),
 });
 
+const HenrikMatchDetailEconomyMetricSchema = z
+  .object({
+    overall: z.number().nullish().catch(undefined),
+    average: z.number().nullish().catch(undefined),
+  })
+  .nullish()
+  .catch(undefined);
+
+const HenrikMatchDetailPlayerEconomySchema = z
+  .object({
+    spent: HenrikMatchDetailEconomyMetricSchema,
+    loadout_value: HenrikMatchDetailEconomyMetricSchema,
+    remaining: HenrikMatchDetailEconomyMetricSchema,
+  })
+  .nullish()
+  .catch(undefined);
+
+const HenrikMatchDetailPlayerV4Schema = HenrikMatchPlayerV4Schema.extend({
+  economy: HenrikMatchDetailPlayerEconomySchema,
+});
+
+const HenrikMatchDetailRoundActorSchema = z
+  .object({
+    puuid: z.string().nullish().catch(undefined),
+    name: z.string().nullish().catch(undefined),
+    tag: z.string().nullish().catch(undefined),
+    team: z.string().nullish().catch(undefined),
+  })
+  .nullish()
+  .catch(undefined);
+
+const HenrikMatchDetailRoundPlantV4Schema = z
+  .object({
+    player: HenrikMatchDetailRoundActorSchema,
+    site: z.string().nullish().catch(undefined),
+  })
+  .nullish()
+  .catch(undefined);
+
+const HenrikMatchDetailRoundDefuseV4Schema = z
+  .object({
+    player: HenrikMatchDetailRoundActorSchema,
+  })
+  .nullish()
+  .catch(undefined);
+
+const HenrikMatchDetailRoundStatEconomySchema = z
+  .object({
+    loadout_value: z.number().nullish().catch(undefined),
+    remaining: z.number().nullish().catch(undefined),
+    spent: z.number().nullish().catch(undefined),
+  })
+  .nullish()
+  .catch(undefined);
+
+const HenrikMatchDetailRoundStatV4Schema = z.object({
+  player: z
+    .object({
+      puuid: z.string().nullish().catch(undefined),
+    })
+    .nullish()
+    .catch(undefined),
+  economy: HenrikMatchDetailRoundStatEconomySchema,
+});
+
+const HenrikMatchDetailRoundV4Schema = HenrikMatchRoundV4Schema.extend({
+  end_type: z.string().nullish().catch(undefined),
+  round_result: z.string().nullish().catch(undefined),
+  plant: HenrikMatchDetailRoundPlantV4Schema,
+  defuse: HenrikMatchDetailRoundDefuseV4Schema,
+  stats: z.array(HenrikMatchDetailRoundStatV4Schema).nullish().catch(undefined),
+});
+
 const HenrikMatchDetailItemV4Schema = HenrikMatchItemV4Schema.extend({
-  players: z.array(HenrikMatchPlayerV4Schema).optional().default([]),
+  players: z.array(HenrikMatchDetailPlayerV4Schema).optional().default([]),
+  rounds: z.array(HenrikMatchDetailRoundV4Schema).optional().default([]),
 });
 
 export const HenrikMatchV4ResponseSchema = z.object({
