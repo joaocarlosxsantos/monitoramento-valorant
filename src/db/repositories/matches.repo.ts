@@ -8,6 +8,7 @@ import type {
   QueueFilter,
   Region,
 } from '@/domain/types';
+import { RegionSchema } from '@/domain/validators';
 import { getDb } from '../index';
 import { matches, matchPlayerStats, type MatchPlayerStatsRow } from '../schema';
 
@@ -375,4 +376,31 @@ export async function getLatestCompetitiveMatch(
     .limit(1);
 
   return rows[0] ?? null;
+}
+
+export async function findMatchById(
+  matchId: string,
+): Promise<{ matchId: string; region: Region; mapName: string } | null> {
+  const db = getDb();
+  if (!db) return null;
+
+  const rows = await db
+    .select({
+      matchId: matches.matchId,
+      region: matches.region,
+      mapName: matches.mapName,
+    })
+    .from(matches)
+    .where(eq(matches.matchId, matchId))
+    .limit(1);
+
+  const row = rows[0];
+  if (!row) return null;
+
+  const parsedRegion = RegionSchema.safeParse(row.region.trim().toLowerCase());
+  return {
+    matchId: row.matchId,
+    region: parsedRegion.success ? parsedRegion.data : 'br',
+    mapName: row.mapName,
+  };
 }

@@ -2,6 +2,7 @@ import 'server-only';
 import { logEvent } from '@/lib/logger';
 import type {
   AccountProfile,
+  MatchDetail,
   MatchPlayerRecord,
   MmrEvent,
   MmrSnapshot,
@@ -13,6 +14,7 @@ import { ProviderError, type ValorantDataProvider } from '../types';
 import { henrikFetchJson } from './client';
 import {
   mapHenrikAccount,
+  mapHenrikMatchDetail,
   mapHenrikMatches,
   mapHenrikMmrHistory,
   mapHenrikMmrSnapshot,
@@ -21,6 +23,7 @@ import {
 import {
   HenrikAccountResponseSchema,
   HenrikMatchesV4ResponseSchema,
+  HenrikMatchV4ResponseSchema,
   HenrikMmrHistoryV2ResponseSchema,
   HenrikMmrV3ResponseSchema,
   HenrikStoredMmrHistoryV2ResponseSchema,
@@ -170,5 +173,25 @@ export class HenrikDevProvider implements ValorantDataProvider {
       }
     }
     return [...records.values()];
+  }
+
+  async getMatchDetail(input: {
+    region: Region;
+    matchId: string;
+  }): Promise<MatchDetail> {
+    const encodedMatchId = encodeURIComponent(input.matchId);
+    const raw = await henrikFetchJson(`/valorant/v4/match/${input.region}/${encodedMatchId}`);
+    const parsed = HenrikMatchV4ResponseSchema.safeParse(raw);
+    if (!parsed.success) {
+      logEvent('warn', 'henrik_match_detail_schema_invalid', {
+        matchId: input.matchId,
+        issueCount: parsed.error.issues.length,
+      });
+      throw new ProviderError(
+        'INVALID_RESPONSE',
+        'Resposta inválida de detalhe da partida da HenrikDev API.',
+      );
+    }
+    return mapHenrikMatchDetail(parsed.data, input.region);
   }
 }

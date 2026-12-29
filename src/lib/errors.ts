@@ -1,5 +1,6 @@
 export type ApiErrorCode =
   | 'PLAYER_NOT_FOUND'
+  | 'MATCH_NOT_FOUND'
   | 'VALIDATION_ERROR'
   | 'RATE_LIMITED'
   | 'SYNC_COOLDOWN'

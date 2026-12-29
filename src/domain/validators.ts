@@ -55,6 +55,23 @@ export const PlayerPathParamsSchema = z.object({
   tag: RiotTagSchema,
 });
 
+export const MatchIdSchema = z
+  .string()
+  .trim()
+  .regex(
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
+    'Identificador de partida inválido.',
+  );
+
+export const MatchDetailPathParamsSchema = z.object({
+  region: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .pipe(RegionSchema),
+  matchId: MatchIdSchema,
+});
+
 export const MIN_MATCHES_LIMIT = 5;
 export const DEFAULT_MATCHES_LIMIT = 20;
 export const MAX_MATCHES_LIMIT = 100;

@@ -224,6 +224,8 @@ const HenrikMatchRoundV4Schema = z.object({
   id: z.number().int().nullish(),
   winning_team: z.string().nullish(),
   result: z.string().nullish(),
+  end_type: z.string().nullish(),
+  round_result: z.string().nullish(),
   plant: HenrikMatchRoundPlayerRefV4Schema.nullish(),
   defuse: HenrikMatchRoundPlayerRefV4Schema.nullish(),
   stats: z.array(HenrikMatchRoundPlayerRefV4Schema).nullish(),
@@ -264,8 +266,18 @@ export const HenrikMatchesV4ResponseSchema = z.object({
   data: z.array(HenrikMatchItemV4Schema),
 });
 
+const HenrikMatchDetailItemV4Schema = HenrikMatchItemV4Schema.extend({
+  players: z.array(HenrikMatchPlayerV4Schema).optional().default([]),
+});
+
+export const HenrikMatchV4ResponseSchema = z.object({
+  status: z.number().optional(),
+  data: HenrikMatchDetailItemV4Schema,
+});
+
 export type HenrikAccountPayload = z.infer<typeof HenrikAccountResponseSchema>;
 export type HenrikMmrV3Payload = z.infer<typeof HenrikMmrV3ResponseSchema>;
 export type HenrikMmrHistoryV2Payload = z.infer<typeof HenrikMmrHistoryV2ResponseSchema>;
 export type HenrikStoredMmrHistoryV2Payload = z.infer<typeof HenrikStoredMmrHistoryV2ResponseSchema>;
 export type HenrikMatchesV4Payload = z.infer<typeof HenrikMatchesV4ResponseSchema>;
+export type HenrikMatchV4Payload = z.infer<typeof HenrikMatchV4ResponseSchema>;

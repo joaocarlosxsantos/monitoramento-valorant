@@ -501,6 +501,10 @@ export function PlayerDashboardClient({
           {activeTab === 'matches' && (
             <MatchHistoryTable
               matches={data.recentMatches}
+              region={data.account.region}
+              ownerPuuid={data.account.puuid}
+              ownerName={data.account.gameName}
+              ownerTag={data.account.tagLine}
               hasMore={data.matchesPagination.hasMore}
               maxLimit={data.matchesPagination.maxLimit}
               isLoadingMore={isLoadingMore}
