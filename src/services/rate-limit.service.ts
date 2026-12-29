@@ -32,7 +32,13 @@ export function hashIp(ip: string): string {
 }
 
 export async function enforceRateLimit(input: {
-  scope: 'player-get' | 'player-sync' | 'player-cold-miss' | 'history-backfill' | 'mcp';
+  scope:
+    | 'player-get'
+    | 'player-sync'
+    | 'player-cold-miss'
+    | 'history-backfill'
+    | 'match-detail'
+    | 'mcp';
   ip: string;
   maxRequests: number;
   windowSeconds?: number;

@@ -1,5 +1,6 @@
 import type {
   AccountProfile,
+  MatchDetail,
   MatchPlayerRecord,
   MmrEvent,
   MmrSnapshot,
@@ -72,4 +73,9 @@ export interface ValorantDataProvider {
     size?: number;
     start?: number;
   }): Promise<MatchPlayerRecord[]>;
+
+  getMatchDetail?(input: {
+    region: Region;
+    matchId: string;
+  }): Promise<MatchDetail>;
 }

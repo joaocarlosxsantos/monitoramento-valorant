@@ -240,6 +240,58 @@ export interface MatchHistoryItem {
   tierName: string | null;
 }
 
+export type RoundOutcomeType =
+  | 'elimination'
+  | 'detonated'
+  | 'defused'
+  | 'time'
+  | 'surrendered'
+  | 'unknown';
+
+export interface MatchDetailPlayer {
+  puuid: string;
+  name: string;
+  tag: string;
+  team: 'Red' | 'Blue';
+  agentId: string | null;
+  agentName: string;
+  agentIconUrl: string | null;
+  tierId: number | null;
+  kills: number;
+  deaths: number;
+  assists: number;
+  score: number;
+  acs: number | null;
+  hsPct: number | null;
+  adr: number | null;
+}
+
+export interface MatchDetailTeam {
+  team: 'Red' | 'Blue';
+  won: boolean;
+  roundsWon: number;
+  roundsLost: number;
+}
+
+export interface MatchDetailRound {
+  roundNumber: number;
+  winningTeam: 'Red' | 'Blue' | null;
+  outcome: RoundOutcomeType;
+  rawResult: string | null;
+}
+
+export interface MatchDetail {
+  matchId: string;
+  region: Region;
+  available: boolean;
+  isIncomplete: boolean;
+  mapName: string;
+  roundsPlayed: number;
+  teams: MatchDetailTeam[];
+  players: MatchDetailPlayer[];
+  rounds: MatchDetailRound[];
+}
+
 export interface TodaySummary extends CombatMetrics {
   localDate: string;
   timezone: string;

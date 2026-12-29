@@ -2,17 +2,23 @@ import { isRemakeMatch } from '@/domain/metrics';
 import { extractMatchRoundStats } from '@/domain/round-stats';
 import type {
   AccountProfile,
+  MatchDetail,
+  MatchDetailPlayer,
+  MatchDetailRound,
+  MatchDetailTeam,
   MatchPlayerRecord,
   MmrEvent,
   MmrSnapshot,
   PartyMember,
   Platform,
   Region,
+  RoundOutcomeType,
 } from '@/domain/types';
 import { isAllowedAssetUrl, RegionSchema } from '@/domain/validators';
 import type {
   HenrikAccountPayload,
   HenrikMatchesV4Payload,
+  HenrikMatchV4Payload,
   HenrikMmrHistoryV2Payload,
   HenrikMmrV3Payload,
   HenrikStoredMmrHistoryV2Payload,
@@ -231,4 +237,138 @@ export function mapHenrikMatches(
   }
 
   return results;
+}
+
+function roundTo(value: number, decimals: number): number {
+  const factor = 10 ** decimals;
+  return Math.round(value * factor) / factor;
+}
+
+function normalizeTeamId(raw: string | null | undefined): 'Red' | 'Blue' | null {
+  const lowered = raw?.trim().toLowerCase();
+  if (lowered === 'red') return 'Red';
+  if (lowered === 'blue') return 'Blue';
+  return null;
+}
+
+export function normalizeRoundOutcome(raw: string | null | undefined): RoundOutcomeType {
+  const normalized = raw?.trim().toLowerCase() ?? '';
+  if (!normalized) return 'unknown';
+  if (normalized.includes('defus')) return 'defused';
+  if (normalized.includes('detonat') || normalized.includes('explod') || normalized.includes('boom')) {
+    return 'detonated';
+  }
+  if (normalized.includes('eliminat')) return 'elimination';
+  if (normalized.includes('time') || normalized.includes('expir')) return 'time';
+  if (normalized.includes('surrender')) return 'surrendered';
+  return 'unknown';
+}
+
+export function mapHenrikMatchDetail(
+  payload: HenrikMatchV4Payload,
+  fallbackRegion: Region = 'br',
+): MatchDetail {
+  const match = payload.data;
+  const region = normalizeRegion(match.metadata.region, fallbackRegion);
+
+  const teamsMap = new Map<'Red' | 'Blue', MatchDetailTeam>();
+  for (const t of match.teams) {
+    const team = normalizeTeamId(t.team_id);
+    if (!team) continue;
+    teamsMap.set(team, {
+      team,
+      won: t.won,
+      roundsWon: t.rounds.won,
+      roundsLost: t.rounds.lost,
+    });
+  }
+  const teams = Array.from(teamsMap.values());
+
+  const redTeam = teamsMap.get('Red');
+  const blueTeam = teamsMap.get('Blue');
+  const roundsFromTeams =
+    redTeam && blueTeam
+      ? redTeam.roundsWon + blueTeam.roundsWon
+      : teams[0]
+        ? teams[0].roundsWon + teams[0].roundsLost
+        : 0;
+  const roundsPlayed = roundsFromTeams > 0 ? roundsFromTeams : match.rounds.length;
+
+  const players: MatchDetailPlayer[] = [];
+  for (const p of match.players) {
+    const team = normalizeTeamId(p.team_id);
+    if (!team) continue;
+
+    const agentId = p.agent?.id ?? null;
+    const agentIconUrl = agentId
+      ? isAllowedAssetUrl(`https://media.valorant-api.com/agents/${agentId}/displayicon.png`)
+      : null;
+
+    const totalShots = p.stats.headshots + p.stats.bodyshots + p.stats.legshots;
+    const acs = roundsPlayed > 0 ? roundTo(p.stats.score / roundsPlayed, 1) : null;
+    const hsPct = totalShots > 0 ? roundTo((p.stats.headshots / totalShots) * 100, 1) : null;
+    const adr =
+      roundsPlayed > 0 && p.stats.damage !== undefined
+        ? roundTo(p.stats.damage.dealt / roundsPlayed, 1)
+        : null;
+
+    players.push({
+      puuid: p.puuid,
+      name: p.name?.trim() ?? '',
+      tag: p.tag?.trim() ?? '',
+      team,
+      agentId,
+      agentName: p.agent?.name ?? p.character ?? 'Desconhecido',
+      agentIconUrl,
+      tierId: p.tier?.id ?? null,
+      kills: p.stats.kills,
+      deaths: p.stats.deaths,
+      assists: p.stats.assists,
+      score: p.stats.score,
+      acs,
+      hsPct,
+      adr,
+    });
+  }
+
+  players.sort((a, b) => {
+    const acsDiff = (b.acs ?? -1) - (a.acs ?? -1);
+    if (acsDiff !== 0) return acsDiff;
+    if (b.kills !== a.kills) return b.kills - a.kills;
+    return a.deaths - b.deaths;
+  });
+
+  const rounds: MatchDetailRound[] = match.rounds
+    .map((r, idx) => {
+      const roundId =
+        typeof r.id === 'number' && Number.isInteger(r.id) && r.id >= 0 ? r.id : idx;
+      const rawResult = (r.result ?? r.end_type ?? r.round_result ?? null)?.trim() || null;
+      return {
+        roundNumber: roundId + 1,
+        winningTeam: normalizeTeamId(r.winning_team),
+        outcome: normalizeRoundOutcome(rawResult),
+        rawResult,
+      };
+    })
+    .sort((a, b) => a.roundNumber - b.roundNumber);
+
+  const available = players.length > 0;
+  const isIncomplete =
+    !available ||
+    match.metadata.is_completed === false ||
+    players.length < 10 ||
+    teams.length < 2 ||
+    players.some((p) => !p.name || !p.tag);
+
+  return {
+    matchId: match.metadata.match_id,
+    region,
+    available,
+    isIncomplete,
+    mapName: match.metadata.map.name,
+    roundsPlayed,
+    teams,
+    players,
+    rounds,
+  };
 }
