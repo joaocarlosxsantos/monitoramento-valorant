@@ -19,6 +19,7 @@ import { MapsPerformanceGrid } from './maps-performance-grid';
 import { MatchHistoryTable } from './match-history-table';
 import { OverviewKpiGrid } from './overview-kpi-grid';
 import { PartyStatsSection } from './party-stats-section';
+import { PersonalRecordsBlock } from './personal-records-block';
 import { RankProgressCard } from './rank-progress-card';
 import { RoundStatsSection } from './round-stats-section';
 import { RrDailyTimelineCard } from './rr-daily-timeline';
@@ -518,8 +519,18 @@ export function PlayerDashboardClient({
               onBackfillOlder={handleBackfillOlder}
             />
           )}
-          {activeTab === 'agents' && <AgentsPerformanceTable agents={data.agents} />}
-          {activeTab === 'maps' && <MapsPerformanceGrid maps={data.maps} />}
+          {activeTab === 'agents' && (
+            <div className="space-y-4">
+              <PersonalRecordsBlock personalRecords={data.personalRecords} />
+              <AgentsPerformanceTable agents={data.agents} />
+            </div>
+          )}
+          {activeTab === 'maps' && (
+            <MapsPerformanceGrid
+              maps={data.maps}
+              bestAgentByMap={data.bestAgentByMap}
+            />
+          )}
         </div>
       </StaggerItem>
     </StaggerContainer>

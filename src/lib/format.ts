@@ -52,6 +52,12 @@ export function formatLocalDatePtBr(localDate: string): string {
   return `${parts[2]}/${parts[1]}`;
 }
 
+export function formatFullLocalDatePtBr(localDate: string): string {
+  const parts = localDate.split('-');
+  if (parts.length !== 3) return localDate;
+  return `${parts[2]}/${parts[1]}/${parts[0]}`;
+}
+
 export function formatWeekdayShortPtBr(localDate: string): string {
   const parts = localDate.split('-').map(Number);
   if (parts.length !== 3 || parts.some((n) => Number.isNaN(n))) return '';

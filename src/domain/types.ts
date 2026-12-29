@@ -343,6 +343,48 @@ export interface MapPerformance extends CombatMetrics {
   avgRoundsLost: number | null;
 }
 
+export interface BestAgentOnMap {
+  agentName: string;
+  agentIconUrl: string | null;
+  matchesCount: number;
+  wins: number;
+  losses: number;
+  draws: number;
+  winRate: number | null;
+  acs: number | null;
+}
+
+export interface MapBestAgentEntry {
+  mapName: string;
+  totalMapMatches: number;
+  bestAgent: BestAgentOnMap | null;
+  isSmallSample: boolean;
+}
+
+export interface BestAgentByMapSummary {
+  analyzedMatchesCount: number;
+  minMatches: number;
+  byMap: Record<string, MapBestAgentEntry>;
+}
+
+export interface PersonalRecordItem {
+  value: number;
+  mapName: string;
+  agentName: string;
+  playedAt: string; // ISO UTC
+  localDate: string; // YYYY-MM-DD
+  matchId: string;
+}
+
+export interface PersonalRecordsSummary {
+  analyzedMatchesCount: number;
+  timezone: string;
+  mostKills: PersonalRecordItem | null;
+  highestAcs: PersonalRecordItem | null;
+  highestHsPct: PersonalRecordItem | null;
+  longestWinStreak: PersonalRecordItem | null;
+}
+
 export interface DashboardMeta {
   dataSource: DataSource;
   syncStatus: SyncStatus;
@@ -395,6 +437,8 @@ export interface PlayerDashboardResponse {
   rrHistory: RrHistoryPoint[];
   agents: AgentPerformance[];
   maps: MapPerformance[];
+  bestAgentByMap: BestAgentByMapSummary;
+  personalRecords: PersonalRecordsSummary;
   partyStats: PartyStatsSummary;
   timePerformance: TimePerformanceSummary;
   roundStats: RoundStatsSummary;
