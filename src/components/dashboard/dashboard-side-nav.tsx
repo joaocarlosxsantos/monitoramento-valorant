@@ -219,6 +219,7 @@ export function DashboardLeftRail({
   today,
   isSyncing = false,
   cooldownSec = 0,
+  syncMessage = null,
   onSync,
 }: {
   account: AccountProfile;
@@ -226,6 +227,7 @@ export function DashboardLeftRail({
   today: TodaySummary;
   isSyncing?: boolean;
   cooldownSec?: number;
+  syncMessage?: string | null;
   onSync: () => void;
 }) {
   const { activeId, selectSection } = useActiveDashboardSection(LEFT_RAIL_IDS, 80);
@@ -335,6 +337,11 @@ export function DashboardLeftRail({
                 : 'Atualizar agora'}
           </span>
         </button>
+        {syncMessage && (
+          <p role="status" className="mt-1.5 text-[11px] leading-snug text-slate-300">
+            {syncMessage}
+          </p>
+        )}
       </div>
     </div>
   );

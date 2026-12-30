@@ -36,6 +36,15 @@ import {
   markSessionEntered,
 } from './session-entry';
 import { StaleDataBanner } from './stale-data-banner';
+import {
+  buildPlayerPollUrl,
+  ENTRY_REVALIDATE_DELAYS_MS,
+  MANUAL_SYNC_POLL_DELAYS_MS,
+  pollForSyncedDashboard,
+  SYNC_IN_PROGRESS_MESSAGE,
+  SYNC_STILL_RUNNING_MESSAGE,
+  SYNC_SUCCESS_MESSAGE,
+} from './sync-polling';
 import { SyncStatusBar } from './sync-status-bar';
 import { TimePerformanceSection } from './time-performance-section';
 import { TodaySummaryHero } from './today-summary-hero';
@@ -68,6 +77,13 @@ export function PlayerDashboardClient({
   const [backfillError, setBackfillError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<TabId>('matches');
   const tabsRef = useRef<HTMLDivElement | null>(null);
+  const manualSyncAbortRef = useRef<AbortController | null>(null);
+  const entryPollAbortRef = useRef<AbortController | null>(null);
+  const currentLimitRef = useRef(currentLimit);
+
+  useEffect(() => {
+    currentLimitRef.current = currentLimit;
+  }, [currentLimit]);
 
   const getClientTimezone = () => {
     try {
@@ -86,9 +102,54 @@ export function PlayerDashboardClient({
     setCooldownSec(diff > 0 ? diff : 0);
   }, []);
 
+  const applyDashboardUpdate = useCallback(
+    (dto: PlayerDashboardResponse, resetBackfillStart = false) => {
+      setData(dto);
+      setNextBackfillStart((prev) =>
+        resetBackfillStart
+          ? Math.max(DEFAULT_BACKFILL_START, dto.recentMatches.length)
+          : Math.max(prev, dto.recentMatches.length),
+      );
+      applyCooldownFromMeta(dto.meta.nextManualSyncAt);
+      saveRecentAccount({
+        region: dto.account.region,
+        name: dto.account.gameName,
+        tag: dto.account.tagLine,
+        lastTierId: dto.rank.currentTierId,
+        lastTierName: dto.rank.currentTierName,
+        lastRr: dto.rank.currentRr,
+        viewedAt: new Date().toISOString(),
+      });
+    },
+    [applyCooldownFromMeta],
+  );
+
+  const fetchPollSnapshot = useCallback(
+    async (
+      tz: string,
+      limit: number,
+      signal: AbortSignal,
+    ): Promise<PlayerDashboardResponse | null> => {
+      const url = buildPlayerPollUrl({ region, name, tag, tz, limit });
+      const res = await fetch(url, { cache: 'no-store', signal });
+      if (signal.aborted || !res.ok) return null;
+      const json = (await res.json()) as PlayerDashboardResponse;
+      if (signal.aborted) return null;
+      return json;
+    },
+    [region, name, tag],
+  );
+
   const fetchDashboard = useCallback(async (signal?: AbortSignal) => {
+    entryPollAbortRef.current?.abort();
+    entryPollAbortRef.current = null;
+    manualSyncAbortRef.current?.abort();
+    manualSyncAbortRef.current = null;
+
     setLoading(true);
     setError(null);
+    setIsSyncing(false);
+    setSyncMessage(null);
     setLoadMoreError(null);
     setBackfillMessage(null);
     setBackfillError(null);
@@ -96,6 +157,7 @@ export function PlayerDashboardClient({
     setBackfillCooldownSec(0);
     setNextBackfillStart(DEFAULT_BACKFILL_START);
     setCurrentLimit(DEFAULT_MATCHES_LIMIT);
+    currentLimitRef.current = DEFAULT_MATCHES_LIMIT;
     const tz = getClientTimezone();
     const entryKey = buildSessionEntryKey(region, name, tag);
     const isFirstSessionEntry = !hasSessionEntered(entryKey);
@@ -125,19 +187,29 @@ export function PlayerDashboardClient({
       const dto = json as PlayerDashboardResponse;
       // Mark after a successful load so React StrictMode cleanup/remount never drops the first-entry sync.
       markSessionEntered(entryKey);
-      setData(dto);
-      setNextBackfillStart(Math.max(DEFAULT_BACKFILL_START, dto.recentMatches.length));
-      applyCooldownFromMeta(dto.meta.nextManualSyncAt);
+      applyDashboardUpdate(dto, true);
 
-      saveRecentAccount({
-        region: dto.account.region,
-        name: dto.account.gameName,
-        tag: dto.account.tagLine,
-        lastTierId: dto.rank.currentTierId,
-        lastTierName: dto.rank.currentTierName,
-        lastRr: dto.rank.currentRr,
-        viewedAt: new Date().toISOString(),
-      });
+      // When entry=1 returns stale without an error reason, the server started an after() sync.
+      // Silently poll DB/cache (without entry=1) so the UI reflects fresh data without F5.
+      if (isFirstSessionEntry && dto.meta.syncStatus === 'stale' && !dto.meta.staleReason) {
+        const pollController = new AbortController();
+        entryPollAbortRef.current = pollController;
+        void pollForSyncedDashboard({
+          previousLastSyncedAt: dto.meta.lastSyncedAt,
+          previousSyncStatus: dto.meta.syncStatus,
+          delaysMs: ENTRY_REVALIDATE_DELAYS_MS,
+          signal: pollController.signal,
+          fetchSnapshot: (pollSignal) =>
+            fetchPollSnapshot(tz, currentLimitRef.current, pollSignal),
+        }).then((result) => {
+          if (entryPollAbortRef.current === pollController) {
+            entryPollAbortRef.current = null;
+          }
+          if (result.status === 'updated' && !pollController.signal.aborted) {
+            applyDashboardUpdate(result.dto);
+          }
+        });
+      }
     } catch (err) {
       if (signal?.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
         return;
@@ -151,7 +223,7 @@ export function PlayerDashboardClient({
         setLoading(false);
       }
     }
-  }, [region, name, tag, applyCooldownFromMeta]);
+  }, [region, name, tag, applyDashboardUpdate, fetchPollSnapshot]);
 
   // Server metadata has no region: only the loaded account knows the canonical one.
   useEffect(() => {
@@ -163,7 +235,13 @@ export function PlayerDashboardClient({
   useEffect(() => {
     const controller = new AbortController();
     fetchDashboard(controller.signal);
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+      entryPollAbortRef.current?.abort();
+      entryPollAbortRef.current = null;
+      manualSyncAbortRef.current?.abort();
+      manualSyncAbortRef.current = null;
+    };
   }, [fetchDashboard]);
 
   useEffect(() => {
@@ -184,6 +262,17 @@ export function PlayerDashboardClient({
 
   async function handleManualSync() {
     if (isSyncing || cooldownSec > 0) return;
+
+    // Cancel any background entry=1 poll so manual sync owns the update flow.
+    entryPollAbortRef.current?.abort();
+    entryPollAbortRef.current = null;
+    manualSyncAbortRef.current?.abort();
+    const controller = new AbortController();
+    manualSyncAbortRef.current = controller;
+
+    const previousLastSyncedAt = data?.meta.lastSyncedAt ?? null;
+    const previousSyncStatus = data?.meta.syncStatus ?? null;
+
     setIsSyncing(true);
     setSyncMessage(null);
     const tz = getClientTimezone();
@@ -192,10 +281,14 @@ export function PlayerDashboardClient({
       const url = `/api/player/${encodeURIComponent(region)}/${encodeURIComponent(name)}/${encodeURIComponent(tag)}/sync`;
       const res = await fetch(url, {
         method: 'POST',
+        cache: 'no-store',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ tz, limit: currentLimit }),
+        signal: controller.signal,
       });
+      if (controller.signal.aborted) return;
       const json = await res.json();
+      if (controller.signal.aborted) return;
 
       if (res.status === 429) {
         const apiErr = json as ApiErrorResponse;
@@ -207,7 +300,30 @@ export function PlayerDashboardClient({
       }
 
       if (res.status === 202) {
-        setSyncMessage('Sincronização já está em andamento. Aguarde alguns segundos.');
+        setSyncMessage(SYNC_IN_PROGRESS_MESSAGE);
+        const pollResult = await pollForSyncedDashboard({
+          previousLastSyncedAt,
+          previousSyncStatus,
+          delaysMs: MANUAL_SYNC_POLL_DELAYS_MS,
+          signal: controller.signal,
+          fetchSnapshot: (pollSignal) =>
+            fetchPollSnapshot(tz, currentLimitRef.current, pollSignal),
+        });
+
+        if (pollResult.status === 'aborted' || controller.signal.aborted) {
+          return;
+        }
+
+        if (pollResult.status === 'updated') {
+          applyDashboardUpdate(pollResult.dto);
+          setSyncMessage(pollResult.dto.meta.staleReason ?? SYNC_SUCCESS_MESSAGE);
+          return;
+        }
+
+        if (pollResult.lastDto) {
+          applyCooldownFromMeta(pollResult.lastDto.meta.nextManualSyncAt);
+        }
+        setSyncMessage(SYNC_STILL_RUNNING_MESSAGE);
         return;
       }
 
@@ -221,26 +337,24 @@ export function PlayerDashboardClient({
       }
 
       const dto = json as PlayerDashboardResponse;
-      setData(dto);
-      applyCooldownFromMeta(dto.meta.nextManualSyncAt);
-      saveRecentAccount({
-        region: dto.account.region,
-        name: dto.account.gameName,
-        tag: dto.account.tagLine,
-        lastTierId: dto.rank.currentTierId,
-        lastTierName: dto.rank.currentTierName,
-        lastRr: dto.rank.currentRr,
-        viewedAt: new Date().toISOString(),
-      });
+      applyDashboardUpdate(dto);
       setSyncMessage(
         dto.meta.dataSource === 'cache-fallback'
           ? (dto.meta.staleReason ?? 'Não foi possível atualizar agora. Mantendo os últimos dados salvos.')
-          : (dto.meta.staleReason ?? 'Dados atualizados com sucesso.'),
+          : (dto.meta.staleReason ?? SYNC_SUCCESS_MESSAGE),
       );
-    } catch {
+    } catch (err) {
+      if (controller.signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
+        return;
+      }
       setSyncMessage('Erro de rede ao sincronizar. Mantendo dados atuais.');
     } finally {
-      setIsSyncing(false);
+      if (manualSyncAbortRef.current === controller) {
+        manualSyncAbortRef.current = null;
+        if (!controller.signal.aborted) {
+          setIsSyncing(false);
+        }
+      }
     }
   }
 
@@ -467,6 +581,7 @@ export function PlayerDashboardClient({
               today={data.todaySummary}
               isSyncing={isSyncing}
               cooldownSec={cooldownSec}
+              syncMessage={syncMessage}
               onSync={handleManualSync}
             />
           </div>
