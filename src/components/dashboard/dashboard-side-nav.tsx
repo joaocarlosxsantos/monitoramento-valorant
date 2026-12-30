@@ -338,7 +338,7 @@ export function DashboardLeftRail({
           </span>
         </button>
         {syncMessage && (
-          <p role="status" className="mt-1.5 text-[11px] leading-snug text-slate-300">
+          <p className="mt-1.5 text-[11px] leading-snug text-slate-300">
             {syncMessage}
           </p>
         )}

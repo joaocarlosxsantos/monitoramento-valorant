@@ -9,6 +9,7 @@ export const MANUAL_SYNC_POLL_DELAYS_MS: readonly number[] = Array.from(
 
 // Delays between checks so probes run at ~3s, ~7s and ~12s after entry=1 returns stale.
 export const ENTRY_REVALIDATE_DELAYS_MS: readonly number[] = [3000, 4000, 5000];
+export const SYNC_CONFIRM_DELAY_MS = 2000;
 
 export const SYNC_IN_PROGRESS_MESSAGE = 'Sincronização em andamento... aguardando conclusão.';
 export const SYNC_SUCCESS_MESSAGE = 'Dados atualizados com sucesso.';
@@ -55,6 +56,76 @@ export function hasSyncCompleted(
   }
 
   return false;
+}
+
+export type DashboardUpdateSource =
+  | 'initial'
+  | 'manual-sync'
+  | 'poll'
+  | 'load-more'
+  | 'backfill';
+
+export function shouldApplyDashboardUpdate(input: {
+  current: Pick<PlayerDashboardResponse, 'account' | 'meta'> | null;
+  incoming: Pick<PlayerDashboardResponse, 'account' | 'meta' | 'matchesPagination'>;
+  currentLimit: number;
+  source: DashboardUpdateSource;
+}): boolean {
+  const { current, incoming, currentLimit, source } = input;
+
+  if (source === 'initial' || !current || current.account.puuid !== incoming.account.puuid) {
+    return true;
+  }
+
+  // Never let a stale polling response shrink the loaded matches window.
+  if (source === 'poll' && incoming.matchesPagination.limit < currentLimit) {
+    return false;
+  }
+
+  // Never let an older snapshot overwrite a newer lastSyncedAt for the same account.
+  const currentSyncedAt = current.meta.lastSyncedAt;
+  const incomingSyncedAt = incoming.meta.lastSyncedAt;
+  if (currentSyncedAt !== null) {
+    if (incomingSyncedAt === null) {
+      return false;
+    }
+    const currentMs = Date.parse(currentSyncedAt);
+    const incomingMs = Date.parse(incomingSyncedAt);
+    if (Number.isFinite(currentMs) && Number.isFinite(incomingMs) && incomingMs < currentMs) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+export async function runSyncConfirmationRead(options: {
+  delayMs?: number;
+  signal: AbortSignal;
+  fetchSnapshot: (signal: AbortSignal) => Promise<PlayerDashboardResponse | null>;
+  sleep?: (ms: number, signal: AbortSignal) => Promise<boolean>;
+}): Promise<PlayerDashboardResponse | null> {
+  const delayMs = options.delayMs ?? SYNC_CONFIRM_DELAY_MS;
+  const sleepFn = options.sleep ?? abortableSleep;
+
+  if (options.signal.aborted) {
+    return null;
+  }
+
+  const waited = await sleepFn(delayMs, options.signal);
+  if (!waited || options.signal.aborted) {
+    return null;
+  }
+
+  try {
+    const dto = await options.fetchSnapshot(options.signal);
+    if (options.signal.aborted) {
+      return null;
+    }
+    return dto;
+  } catch {
+    return null;
+  }
 }
 
 export function abortableSleep(ms: number, signal: AbortSignal): Promise<boolean> {

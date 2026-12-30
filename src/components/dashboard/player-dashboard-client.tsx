@@ -41,9 +41,13 @@ import {
   ENTRY_REVALIDATE_DELAYS_MS,
   MANUAL_SYNC_POLL_DELAYS_MS,
   pollForSyncedDashboard,
+  runSyncConfirmationRead,
+  shouldApplyDashboardUpdate,
+  SYNC_CONFIRM_DELAY_MS,
   SYNC_IN_PROGRESS_MESSAGE,
   SYNC_STILL_RUNNING_MESSAGE,
   SYNC_SUCCESS_MESSAGE,
+  type DashboardUpdateSource,
 } from './sync-polling';
 import { SyncStatusBar } from './sync-status-bar';
 import { TimePerformanceSection } from './time-performance-section';
@@ -79,11 +83,22 @@ export function PlayerDashboardClient({
   const tabsRef = useRef<HTMLDivElement | null>(null);
   const manualSyncAbortRef = useRef<AbortController | null>(null);
   const entryPollAbortRef = useRef<AbortController | null>(null);
+  const confirmPollAbortRef = useRef<AbortController | null>(null);
   const currentLimitRef = useRef(currentLimit);
+  const dataRef = useRef<PlayerDashboardResponse | null>(null);
 
   useEffect(() => {
     currentLimitRef.current = currentLimit;
   }, [currentLimit]);
+
+  const cancelActivePolls = useCallback(() => {
+    entryPollAbortRef.current?.abort();
+    entryPollAbortRef.current = null;
+    manualSyncAbortRef.current?.abort();
+    manualSyncAbortRef.current = null;
+    confirmPollAbortRef.current?.abort();
+    confirmPollAbortRef.current = null;
+  }, []);
 
   const getClientTimezone = () => {
     try {
@@ -103,10 +118,25 @@ export function PlayerDashboardClient({
   }, []);
 
   const applyDashboardUpdate = useCallback(
-    (dto: PlayerDashboardResponse, resetBackfillStart = false) => {
+    (
+      dto: PlayerDashboardResponse,
+      options: { resetBackfillStart?: boolean; source: DashboardUpdateSource },
+    ): boolean => {
+      if (
+        !shouldApplyDashboardUpdate({
+          current: dataRef.current,
+          incoming: dto,
+          currentLimit: currentLimitRef.current,
+          source: options.source,
+        })
+      ) {
+        return false;
+      }
+
+      dataRef.current = dto;
       setData(dto);
       setNextBackfillStart((prev) =>
-        resetBackfillStart
+        options.resetBackfillStart
           ? Math.max(DEFAULT_BACKFILL_START, dto.recentMatches.length)
           : Math.max(prev, dto.recentMatches.length),
       );
@@ -120,6 +150,7 @@ export function PlayerDashboardClient({
         lastRr: dto.rank.currentRr,
         viewedAt: new Date().toISOString(),
       });
+      return true;
     },
     [applyCooldownFromMeta],
   );
@@ -140,11 +171,31 @@ export function PlayerDashboardClient({
     [region, name, tag],
   );
 
+  const scheduleConfirmationRead = useCallback(
+    (tz: string, controller: AbortController) => {
+      if (confirmPollAbortRef.current && confirmPollAbortRef.current !== controller) {
+        confirmPollAbortRef.current.abort();
+      }
+      confirmPollAbortRef.current = controller;
+      void runSyncConfirmationRead({
+        delayMs: SYNC_CONFIRM_DELAY_MS,
+        signal: controller.signal,
+        fetchSnapshot: (confirmSignal) =>
+          fetchPollSnapshot(tz, currentLimitRef.current, confirmSignal),
+      }).then((confirmedDto) => {
+        if (confirmPollAbortRef.current === controller) {
+          confirmPollAbortRef.current = null;
+        }
+        if (confirmedDto && !controller.signal.aborted) {
+          applyDashboardUpdate(confirmedDto, { source: 'poll' });
+        }
+      });
+    },
+    [applyDashboardUpdate, fetchPollSnapshot],
+  );
+
   const fetchDashboard = useCallback(async (signal?: AbortSignal) => {
-    entryPollAbortRef.current?.abort();
-    entryPollAbortRef.current = null;
-    manualSyncAbortRef.current?.abort();
-    manualSyncAbortRef.current = null;
+    cancelActivePolls();
 
     setLoading(true);
     setError(null);
@@ -180,6 +231,7 @@ export function PlayerDashboardClient({
           message: apiErr.error?.message ?? 'Não foi possível carregar os dados desta conta.',
           retryAfterSec: apiErr.error?.retryAfterSec,
         });
+        dataRef.current = null;
         setData(null);
         return;
       }
@@ -187,7 +239,7 @@ export function PlayerDashboardClient({
       const dto = json as PlayerDashboardResponse;
       // Mark after a successful load so React StrictMode cleanup/remount never drops the first-entry sync.
       markSessionEntered(entryKey);
-      applyDashboardUpdate(dto, true);
+      applyDashboardUpdate(dto, { resetBackfillStart: true, source: 'initial' });
 
       // When entry=1 returns stale without an error reason, the server started an after() sync.
       // Silently poll DB/cache (without entry=1) so the UI reflects fresh data without F5.
@@ -206,7 +258,9 @@ export function PlayerDashboardClient({
             entryPollAbortRef.current = null;
           }
           if (result.status === 'updated' && !pollController.signal.aborted) {
-            applyDashboardUpdate(result.dto);
+            applyDashboardUpdate(result.dto, { source: 'poll' });
+            // Follow-up confirmation read ensures matches/RR written right after lastSyncedAt are reflected.
+            scheduleConfirmationRead(tz, pollController);
           }
         });
       }
@@ -223,7 +277,7 @@ export function PlayerDashboardClient({
         setLoading(false);
       }
     }
-  }, [region, name, tag, applyDashboardUpdate, fetchPollSnapshot]);
+  }, [region, name, tag, applyDashboardUpdate, cancelActivePolls, fetchPollSnapshot, scheduleConfirmationRead]);
 
   // Server metadata has no region: only the loaded account knows the canonical one.
   useEffect(() => {
@@ -237,12 +291,9 @@ export function PlayerDashboardClient({
     fetchDashboard(controller.signal);
     return () => {
       controller.abort();
-      entryPollAbortRef.current?.abort();
-      entryPollAbortRef.current = null;
-      manualSyncAbortRef.current?.abort();
-      manualSyncAbortRef.current = null;
+      cancelActivePolls();
     };
-  }, [fetchDashboard]);
+  }, [fetchDashboard, cancelActivePolls]);
 
   useEffect(() => {
     if (cooldownSec <= 0) return;
@@ -263,15 +314,13 @@ export function PlayerDashboardClient({
   async function handleManualSync() {
     if (isSyncing || cooldownSec > 0) return;
 
-    // Cancel any background entry=1 poll so manual sync owns the update flow.
-    entryPollAbortRef.current?.abort();
-    entryPollAbortRef.current = null;
-    manualSyncAbortRef.current?.abort();
+    // Cancel any background entry=1 or confirmation poll so manual sync owns the update flow.
+    cancelActivePolls();
     const controller = new AbortController();
     manualSyncAbortRef.current = controller;
 
-    const previousLastSyncedAt = data?.meta.lastSyncedAt ?? null;
-    const previousSyncStatus = data?.meta.syncStatus ?? null;
+    const previousLastSyncedAt = dataRef.current?.meta.lastSyncedAt ?? data?.meta.lastSyncedAt ?? null;
+    const previousSyncStatus = dataRef.current?.meta.syncStatus ?? data?.meta.syncStatus ?? null;
 
     setIsSyncing(true);
     setSyncMessage(null);
@@ -283,7 +332,7 @@ export function PlayerDashboardClient({
         method: 'POST',
         cache: 'no-store',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ tz, limit: currentLimit }),
+        body: JSON.stringify({ tz, limit: currentLimitRef.current }),
         signal: controller.signal,
       });
       if (controller.signal.aborted) return;
@@ -315,8 +364,10 @@ export function PlayerDashboardClient({
         }
 
         if (pollResult.status === 'updated') {
-          applyDashboardUpdate(pollResult.dto);
+          applyDashboardUpdate(pollResult.dto, { source: 'poll' });
           setSyncMessage(pollResult.dto.meta.staleReason ?? SYNC_SUCCESS_MESSAGE);
+          // Follow-up confirmation read using the same AbortController so newly written matches/RR appear.
+          scheduleConfirmationRead(tz, controller);
           return;
         }
 
@@ -337,7 +388,7 @@ export function PlayerDashboardClient({
       }
 
       const dto = json as PlayerDashboardResponse;
-      applyDashboardUpdate(dto);
+      applyDashboardUpdate(dto, { source: 'manual-sync' });
       setSyncMessage(
         dto.meta.dataSource === 'cache-fallback'
           ? (dto.meta.staleReason ?? 'Não foi possível atualizar agora. Mantendo os últimos dados salvos.')
@@ -360,6 +411,8 @@ export function PlayerDashboardClient({
 
   async function handleLoadMore() {
     if (isLoadingMore || !data || !data.matchesPagination.hasMore) return;
+    cancelActivePolls();
+    setIsSyncing(false);
     setIsLoadingMore(true);
     setLoadMoreError(null);
     const tz = getClientTimezone();
@@ -381,10 +434,10 @@ export function PlayerDashboardClient({
       }
 
       const dto = json as PlayerDashboardResponse;
-      setData(dto);
-      setCurrentLimit(dto.matchesPagination.limit);
-      setNextBackfillStart((prev) => Math.max(prev, dto.recentMatches.length));
-      applyCooldownFromMeta(dto.meta.nextManualSyncAt);
+      if (applyDashboardUpdate(dto, { source: 'load-more' })) {
+        currentLimitRef.current = dto.matchesPagination.limit;
+        setCurrentLimit(dto.matchesPagination.limit);
+      }
     } catch {
       setLoadMoreError('Falha de conexão ao carregar mais partidas. Tente novamente.');
     } finally {
@@ -394,6 +447,8 @@ export function PlayerDashboardClient({
 
   async function handleBackfillOlder() {
     if (isBackfilling || backfillCooldownSec > 0 || backfillReachedEnd || !data) return;
+    cancelActivePolls();
+    setIsSyncing(false);
     setIsBackfilling(true);
     setBackfillError(null);
     setBackfillMessage(null);
@@ -443,9 +498,10 @@ export function PlayerDashboardClient({
       }
 
       const payload = json as HistoryBackfillResponse;
-      setData(payload.dashboard);
-      setCurrentLimit(payload.dashboard.matchesPagination.limit);
-      applyCooldownFromMeta(payload.dashboard.meta.nextManualSyncAt);
+      if (applyDashboardUpdate(payload.dashboard, { source: 'backfill' })) {
+        currentLimitRef.current = payload.dashboard.matchesPagination.limit;
+        setCurrentLimit(payload.dashboard.matchesPagination.limit);
+      }
       setNextBackfillStart(payload.backfill.nextStart);
       setBackfillReachedEnd(payload.backfill.reachedEnd);
 

@@ -9,6 +9,9 @@ import {
   hasSyncCompleted,
   MANUAL_SYNC_POLL_DELAYS_MS,
   pollForSyncedDashboard,
+  runSyncConfirmationRead,
+  shouldApplyDashboardUpdate,
+  SYNC_CONFIRM_DELAY_MS,
   SYNC_IN_PROGRESS_MESSAGE,
 } from '@/components/dashboard/sync-polling';
 import type {
@@ -21,8 +24,19 @@ import type {
 
 (globalThis as unknown as { React: typeof React }).React = React;
 
-function makeMockDto(metaOverrides: Partial<DashboardMeta> = {}): PlayerDashboardResponse {
+function makeMockDto(
+  metaOverrides: Partial<DashboardMeta> = {},
+  extras: { puuid?: string; limit?: number } = {},
+): PlayerDashboardResponse {
   return {
+    account: {
+      puuid: extras.puuid ?? 'puuid-sync-test',
+    },
+    matchesPagination: {
+      limit: extras.limit ?? 20,
+      maxLimit: 100,
+      hasMore: false,
+    },
     meta: {
       dataSource: 'db',
       syncStatus: 'stale',
@@ -275,6 +289,164 @@ describe('pollForSyncedDashboard', () => {
   });
 });
 
+describe('shouldApplyDashboardUpdate', () => {
+  it('ignores polling DTO with smaller limit than currentLimit', () => {
+    const current = makeMockDto(
+      { lastSyncedAt: '2026-12-30T14:00:00.000Z', syncStatus: 'stale' },
+      { limit: 40 },
+    );
+    const incoming = makeMockDto(
+      { lastSyncedAt: '2026-12-30T14:05:00.000Z', syncStatus: 'fresh' },
+      { limit: 20 },
+    );
+
+    expect(
+      shouldApplyDashboardUpdate({
+        current,
+        incoming,
+        currentLimit: 40,
+        source: 'poll',
+      }),
+    ).toBe(false);
+  });
+
+  it('ignores DTO with older lastSyncedAt for the same account', () => {
+    const current = makeMockDto(
+      { lastSyncedAt: '2026-12-30T14:05:00.000Z', syncStatus: 'fresh' },
+      { limit: 20 },
+    );
+    const older = makeMockDto(
+      { lastSyncedAt: '2026-12-30T14:00:00.000Z', syncStatus: 'stale' },
+      { limit: 40 },
+    );
+    const nullSynced = makeMockDto(
+      { lastSyncedAt: null, syncStatus: 'stale' },
+      { limit: 40 },
+    );
+
+    expect(
+      shouldApplyDashboardUpdate({
+        current,
+        incoming: older,
+        currentLimit: 20,
+        source: 'load-more',
+      }),
+    ).toBe(false);
+    expect(
+      shouldApplyDashboardUpdate({
+        current,
+        incoming: older,
+        currentLimit: 20,
+        source: 'backfill',
+      }),
+    ).toBe(false);
+    expect(
+      shouldApplyDashboardUpdate({
+        current,
+        incoming: nullSynced,
+        currentLimit: 20,
+        source: 'poll',
+      }),
+    ).toBe(false);
+  });
+
+  it('accepts newer or equal lastSyncedAt with matching limit, and always accepts initial or different account', () => {
+    const current = makeMockDto(
+      { lastSyncedAt: '2026-12-30T14:05:00.000Z', syncStatus: 'fresh' },
+      { puuid: 'puuid-1', limit: 40 },
+    );
+    const confirmedSameTs = makeMockDto(
+      { lastSyncedAt: '2026-12-30T14:05:00.000Z', syncStatus: 'fresh' },
+      { puuid: 'puuid-1', limit: 40 },
+    );
+    const otherAccountOlder = makeMockDto(
+      { lastSyncedAt: '2026-12-30T12:00:00.000Z', syncStatus: 'stale' },
+      { puuid: 'puuid-2', limit: 20 },
+    );
+
+    expect(
+      shouldApplyDashboardUpdate({
+        current,
+        incoming: confirmedSameTs,
+        currentLimit: 40,
+        source: 'poll',
+      }),
+    ).toBe(true);
+    expect(
+      shouldApplyDashboardUpdate({
+        current,
+        incoming: otherAccountOlder,
+        currentLimit: 40,
+        source: 'poll',
+      }),
+    ).toBe(true);
+    expect(
+      shouldApplyDashboardUpdate({
+        current,
+        incoming: otherAccountOlder,
+        currentLimit: 40,
+        source: 'initial',
+      }),
+    ).toBe(true);
+  });
+});
+
+describe('runSyncConfirmationRead', () => {
+  it('waits confirmation delay and returns the follow-up snapshot', async () => {
+    const controller = new AbortController();
+    const confirmedDto = makeMockDto({
+      lastSyncedAt: '2026-12-30T14:05:00.000Z',
+      syncStatus: 'fresh',
+    });
+    const sleep = vi.fn(async () => true);
+    const fetchSnapshot = vi.fn(async () => confirmedDto);
+
+    const result = await runSyncConfirmationRead({
+      signal: controller.signal,
+      fetchSnapshot,
+      sleep,
+    });
+
+    expect(result).toBe(confirmedDto);
+    expect(sleep).toHaveBeenCalledWith(SYNC_CONFIRM_DELAY_MS, controller.signal);
+    expect(fetchSnapshot).toHaveBeenCalledTimes(1);
+  });
+
+  it('cancels confirmation read without fetching when aborted during wait', async () => {
+    const controller = new AbortController();
+    const sleep = vi.fn(async (_ms: number, signal: AbortSignal) => {
+      controller.abort();
+      return !signal.aborted;
+    });
+    const fetchSnapshot = vi.fn(async () => makeMockDto());
+
+    const result = await runSyncConfirmationRead({
+      signal: controller.signal,
+      fetchSnapshot,
+      sleep,
+    });
+
+    expect(result).toBeNull();
+    expect(fetchSnapshot).not.toHaveBeenCalled();
+  });
+
+  it('swallows transient errors and returns null', async () => {
+    const controller = new AbortController();
+    const sleep = vi.fn(async () => true);
+    const fetchSnapshot = vi.fn(async () => {
+      throw new Error('transient');
+    });
+
+    const result = await runSyncConfirmationRead({
+      signal: controller.signal,
+      fetchSnapshot,
+      sleep,
+    });
+
+    expect(result).toBeNull();
+  });
+});
+
 describe('DashboardLeftRail sync feedback', () => {
   it('omits status paragraph when syncMessage is empty (keeps compact rail height)', () => {
     const html = renderToStaticMarkup(
@@ -286,10 +458,11 @@ describe('DashboardLeftRail sync feedback', () => {
       }),
     );
 
+    expect(html).not.toContain(SYNC_IN_PROGRESS_MESSAGE);
     expect(html).not.toContain('role="status"');
   });
 
-  it('renders discrete role="status" message below the sync button when syncMessage is set', () => {
+  it('renders discrete visual feedback below the sync button without duplicating role="status"', () => {
     const html = renderToStaticMarkup(
       React.createElement(DashboardLeftRail, {
         account: sampleAccount,
@@ -301,7 +474,7 @@ describe('DashboardLeftRail sync feedback', () => {
       }),
     );
 
-    expect(html).toContain('role="status"');
+    expect(html).not.toContain('role="status"');
     expect(html).toContain(SYNC_IN_PROGRESS_MESSAGE);
     expect(html).toContain('Atualizando...');
   });
