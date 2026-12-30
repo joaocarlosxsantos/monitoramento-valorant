@@ -256,12 +256,14 @@ describe('Remake reconciliation independence from limit (DB MMR lookup by matchI
     expect(dto20.partyStats.analyzedMatchesCount).toBe(45);
     expect(dto40.partyStats.analyzedMatchesCount).toBe(45);
     expect(getMmrEventsByMatchIdsMock).toHaveBeenCalledTimes(2);
-    // Só busca RR no banco para partidas curtas (roundsPlayed <= 5), nunca para as de 20 rounds.
+    // Busca RR no banco para partidas analíticas ainda sem evento na janela recente (inclui rendição #34 e remakes #45/#46).
     const fetchedIds20 = (getMmrEventsByMatchIdsMock.mock.calls[0]?.[1] as string[]) ?? [];
-    expect([...fetchedIds20].sort()).toEqual(['match-34', 'match-45', 'match-46']);
+    expect(fetchedIds20).toContain('match-34');
+    expect(fetchedIds20).toContain('match-45');
+    expect(fetchedIds20).toContain('match-46');
   });
 
-  it('não executa getMmrEventsByMatchIds quando todas as partidas sem RR têm roundsPlayed > 5', async () => {
+  it('busca getMmrEventsByMatchIds para partidas analíticas sem RR na janela recente para cobertura dos insights', async () => {
     const normalMatches = Array.from({ length: 60 }, (_, idx) => makeMatch(idx, { roundsPlayed: 20 }));
     getRecentMmrEventsMock.mockResolvedValue([]);
     getRecentMatchPlayerStatsMock.mockResolvedValue(normalMatches.slice(0, 21));
@@ -279,7 +281,9 @@ describe('Remake reconciliation independence from limit (DB MMR lookup by matchI
     });
 
     expect(dto.bestAgentByMap.analyzedMatchesCount).toBe(60);
-    expect(getMmrEventsByMatchIdsMock).not.toHaveBeenCalled();
+    expect(getMmrEventsByMatchIdsMock).toHaveBeenCalledTimes(1);
+    const fetchedIds = (getMmrEventsByMatchIdsMock.mock.calls[0]?.[1] as string[]) ?? [];
+    expect(fetchedIds).toHaveLength(60);
   });
 
   it('computeDailyRrTimeline usa isRemakeMatch e inclui rendição válida de 5 rounds com rrDelta != 0', () => {
