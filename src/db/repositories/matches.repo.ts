@@ -283,12 +283,18 @@ export async function getMatchPlayerStatsSince(input: {
         );
 
   const rows = await db
-    .select()
+    .select({
+      stats: matchPlayerStats,
+      durationMs: matches.durationMs,
+    })
     .from(matchPlayerStats)
+    .leftJoin(matches, eq(matchPlayerStats.matchId, matches.matchId))
     .where(condition)
     .orderBy(desc(matchPlayerStats.playedAt));
 
-  return rows.map((row) => mapStatsRowToRecord(row, input.region, input.platform));
+  return rows.map((row) =>
+    mapStatsRowToRecord(row.stats, input.region, input.platform, row.durationMs ?? 0),
+  );
 }
 
 export async function getCompetitiveMatchesWithPartyData(input: {

@@ -557,7 +557,7 @@ export interface PoolPlanInsight {
   poolConcentration: {
     uniqueAgentsLast20: number;
     top2AgentsSharePct: number | null;
-    verdict: PoolConcentrationVerdict;
+    verdict: PoolConcentrationVerdict | null;
   };
   maps: PoolGroupRecommendations;
   agents: PoolGroupRecommendations;

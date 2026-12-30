@@ -42,10 +42,11 @@ const TILT_QUEUE_START_FALLBACK_MAX_MS = 55 * MINUTE_MS;
 
 const SESSION_MIN_MATCHES = 15;
 const SESSION_MIN_SESSIONS = 4;
-const SESSION_MIN_BUCKET_MATCHES = 3;
+const SESSION_MIN_COMPARISON_BUCKET_MATCHES = 20;
 const SESSION_MIN_RR_EXCESS_MATCHES = 3;
 
 const POOL_MIN_DECIDED_MATCHES = 3;
+const POOL_CONCENTRATION_MIN_MATCHES = 5;
 const POOL_SMALL_SAMPLE_THRESHOLD = 5;
 const POOL_MAX_ITEMS_PER_GROUP = 2;
 
@@ -280,66 +281,76 @@ export function computeSessionFatigueInsight(input: {
   const b34 = buckets[1]!;
   const b5p = buckets[2]!;
 
-  const hasMinSample =
-    valid.length >= SESSION_MIN_MATCHES &&
-    sessions.length >= SESSION_MIN_SESSIONS &&
-    b12.matchesCount >= SESSION_MIN_BUCKET_MATCHES &&
-    (b34.matchesCount >= SESSION_MIN_BUCKET_MATCHES ||
-      b5p.matchesCount >= SESSION_MIN_BUCKET_MATCHES);
+  const hasMinBaseSample =
+    valid.length >= SESSION_MIN_MATCHES && sessions.length >= SESSION_MIN_SESSIONS;
 
-  if (hasMinSample) {
+  const canCompare34 =
+    b12.matchesCount >= SESSION_MIN_COMPARISON_BUCKET_MATCHES &&
+    b34.matchesCount >= SESSION_MIN_COMPARISON_BUCKET_MATCHES;
+  const canCompare5p =
+    b12.matchesCount >= SESSION_MIN_COMPARISON_BUCKET_MATCHES &&
+    b5p.matchesCount >= SESSION_MIN_COMPARISON_BUCKET_MATCHES;
+
+  if (hasMinBaseSample && !canCompare34 && !canCompare5p) {
+    verdict = `Amostra insuficiente por faixa de sessão para sugerir um teto confiável (mínimo de ${SESSION_MIN_COMPARISON_BUCKET_MATCHES} partidas por faixa comparada).`;
+  } else if (hasMinBaseSample && (canCompare34 || canCompare5p)) {
     const rr12Rates = computeBucketRoundRates(bucketMatchesMap.get('1-2') ?? []);
     const rr34Rates = computeBucketRoundRates(bucketMatchesMap.get('3-4') ?? []);
     const rr5pRates = computeBucketRoundRates(bucketMatchesMap.get('5+') ?? []);
 
-    const hasIndividualDrop = (
+    const countIndividualDrops = (
       later: SessionFatigueBucket,
       laterRates: { kastPct: number | null; fdRatePct: number | null },
-    ): boolean => {
-      const acsDrop =
-        b12.acs !== null && later.acs !== null ? b12.acs - later.acs >= 12 : false;
-      const kdDrop = b12.kd !== null && later.kd !== null ? b12.kd - later.kd >= 0.12 : false;
-      const kastDrop =
-        rr12Rates.kastPct !== null && laterRates.kastPct !== null
-          ? rr12Rates.kastPct - laterRates.kastPct >= 3
-          : false;
-      const fdJump =
-        rr12Rates.fdRatePct !== null && laterRates.fdRatePct !== null
-          ? laterRates.fdRatePct - rr12Rates.fdRatePct >= 2.5
-          : false;
-      return acsDrop || kdDrop || kastDrop || fdJump;
+    ): number => {
+      let drops = 0;
+      if (b12.acs !== null && later.acs !== null && b12.acs - later.acs >= 12) drops += 1;
+      if (b12.kd !== null && later.kd !== null && b12.kd - later.kd >= 0.12) drops += 1;
+      if (
+        rr12Rates.kastPct !== null &&
+        laterRates.kastPct !== null &&
+        rr12Rates.kastPct - laterRates.kastPct >= 3
+      ) {
+        drops += 1;
+      }
+      if (
+        rr12Rates.fdRatePct !== null &&
+        laterRates.fdRatePct !== null &&
+        laterRates.fdRatePct - rr12Rates.fdRatePct >= 2.5
+      ) {
+        drops += 1;
+      }
+      return drops;
     };
 
     const wrDrop34 =
-      b34.matchesCount >= SESSION_MIN_BUCKET_MATCHES &&
-      b12.winRate !== null &&
-      b34.winRate !== null
+      canCompare34 && b12.winRate !== null && b34.winRate !== null
         ? roundTo(b12.winRate - b34.winRate, 1)
         : null;
     const wrDrop5p =
-      b5p.matchesCount >= SESSION_MIN_BUCKET_MATCHES &&
-      b12.winRate !== null &&
-      b5p.winRate !== null
+      canCompare5p && b12.winRate !== null && b5p.winRate !== null
         ? roundTo(b12.winRate - b5p.winRate, 1)
         : null;
 
-    const perfDrop34 =
-      b34.matchesCount >= SESSION_MIN_BUCKET_MATCHES && hasIndividualDrop(b34, rr34Rates);
-    const perfDrop5p =
-      b5p.matchesCount >= SESSION_MIN_BUCKET_MATCHES && hasIndividualDrop(b5p, rr5pRates);
+    const drops34 = canCompare34 ? countIndividualDrops(b34, rr34Rates) : 0;
+    const drops5p = canCompare5p ? countIndividualDrops(b5p, rr5pRates) : 0;
+    const perfDrop34 = drops34 >= 2;
+    const perfDrop5p = drops5p >= 2;
 
     if (wrDrop34 !== null && wrDrop34 >= 10 && perfDrop34) {
       recommendedMaxMatchesPerSession = 2;
-      verdict = `Seu desempenho cai a partir da 3ª partida seguida (WR de ${b12.winRate}% para ${b34.winRate}% com queda individual). Fazer pausa após 2 jogos ajuda a preservar rendimento.`;
+      verdict = `Tendência de queda a partir da 3ª partida seguida (WR de ${b12.winRate}% para ${b34.winRate}% com queda individual consistente). Fazer pausa após 2 jogos tende a preservar rendimento.`;
     } else if (wrDrop5p !== null && wrDrop5p >= 10 && perfDrop5p) {
       recommendedMaxMatchesPerSession = wrDrop34 !== null && wrDrop34 >= 5 ? 3 : 4;
-      verdict = `Seu rendimento cai em maratonas de 5+ partidas seguidas (WR de ${b12.winRate}% para ${b5p.winRate}% com queda de impacto). Teto sugerido: até ${recommendedMaxMatchesPerSession} jogos por sessão.`;
+      verdict = `Tendência de queda em maratonas de 5+ partidas seguidas (WR de ${b12.winRate}% para ${b5p.winRate}% com queda de impacto). Teto sugerido: até ${recommendedMaxMatchesPerSession} jogos por sessão.`;
     } else if (
       (wrDrop34 !== null && wrDrop34 >= 10 && !perfDrop34) ||
       (wrDrop5p !== null && wrDrop5p >= 10 && !perfDrop5p)
     ) {
       verdict =
         'Seu WR cai em sessões mais longas, mas seu desempenho individual (ACS/K/D) permanece estável — pode refletir apenas continuar jogando após derrotas, não fadiga mecânica.';
+    } else if (perfDrop34 || perfDrop5p) {
+      verdict =
+        'Seu WR se manteve em sessões mais longas, mas há sinal de queda individual (ACS/K/D/KAST) — vale fazer pausas curtas entre jogos.';
     } else {
       verdict =
         'Seu rendimento permanece estável ao longo das sessões — sem sinal claro de queda por fadiga.';
@@ -355,6 +366,9 @@ export function computeSessionFatigueInsight(input: {
         excessRr.rrNet < 0
       ) {
         estimatedRrSavedIfStopped = Math.abs(excessRr.rrNet);
+        if (verdict && excessRr.rrKnownMatchesCount < excessMatches.length) {
+          verdict += ` (RR conhecido em ${excessRr.rrKnownMatchesCount} de ${excessMatches.length} jogos excedentes.)`;
+        }
       }
     }
   }
@@ -446,11 +460,17 @@ function classifyPoolEntities(input: {
     const isDrain =
       !isPillar &&
       !isNeedsAdjustment &&
+      (rr.rrNet === null || rr.rrNet < 0) &&
       ((rr.rrNet !== null && rr.rrNet <= -15 && combat.winRate < 50) || combat.winRate <= 42);
 
     let classification: PoolItemClassification | null = null;
     let reasonPtBr = '';
-    const rrLabel = rr.rrNet !== null ? `${formatSignedRr(rr.rrNet)} RR` : `${combat.winRate}% WR`;
+    const partialRrNote =
+      rr.rrNet !== null && rr.rrKnownMatchesCount < combat.matchesCount
+        ? ` (RR conhecido em ${rr.rrKnownMatchesCount} de ${combat.matchesCount})`
+        : '';
+    const rrLabel =
+      rr.rrNet !== null ? `${formatSignedRr(rr.rrNet)} RR${partialRrNote}` : `${combat.winRate}% WR`;
 
     if (isPillar) {
       classification = 'pillar';
@@ -467,9 +487,15 @@ function classifyPoolEntities(input: {
       classification = 'rr_drain';
       if (entityType === 'map') {
         // Never tell the player to "avoid playing the map" (Valorant competitive has no map pick).
-        reasonPtBr = `${samplePrefix}Maior perda de saldo (${rrLabel}, ${combat.wins}V-${combat.losses}D) — revise agente ou posicionamento neste mapa.`;
+        reasonPtBr =
+          rr.rrNet !== null
+            ? `${samplePrefix}Maior perda de saldo (${rrLabel}, ${combat.wins}V-${combat.losses}D) — revise agente ou posicionamento neste mapa.`
+            : `${samplePrefix}WR baixo (${combat.winRate}%, ${combat.wins}V-${combat.losses}D) — revise agente ou posicionamento neste mapa.`;
       } else {
-        reasonPtBr = `${samplePrefix}Desempenho negativo (${rrLabel}, ${combat.wins}V-${combat.losses}D) — evite ou reduza este agente na fila competitiva.`;
+        reasonPtBr =
+          rr.rrNet !== null
+            ? `${samplePrefix}Desempenho negativo (${rrLabel}, ${combat.wins}V-${combat.losses}D) — evite ou reduza este agente na fila competitiva.`
+            : `${samplePrefix}WR baixo (${combat.winRate}%, ${combat.wins}V-${combat.losses}D) — evite ou reduza este agente na fila competitiva.`;
       }
     }
 
@@ -498,25 +524,32 @@ function classifyPoolEntities(input: {
   }
 
   pillars.sort((a, b) => {
-    const rrDiff = (b.rrNet ?? Number.NEGATIVE_INFINITY) - (a.rrNet ?? Number.NEGATIVE_INFINITY);
-    if (rrDiff !== 0 && Number.isFinite(rrDiff)) return rrDiff;
+    const aHasRr = a.rrNet !== null;
+    const bHasRr = b.rrNet !== null;
+    if (aHasRr !== bHasRr) return aHasRr ? -1 : 1;
+    if (aHasRr && bHasRr && b.rrNet! !== a.rrNet!) return b.rrNet! - a.rrNet!;
     const wrDiff = (b.winRate ?? -1) - (a.winRate ?? -1);
     if (wrDiff !== 0) return wrDiff;
-    return b.matchesCount - a.matchesCount;
+    if (b.matchesCount !== a.matchesCount) return b.matchesCount - a.matchesCount;
+    return a.name.localeCompare(b.name, 'pt-BR');
   });
 
   needsAdjustment.sort((a, b) => {
     const acsDiff = (b.acs ?? -1) - (a.acs ?? -1);
     if (acsDiff !== 0) return acsDiff;
-    return b.matchesCount - a.matchesCount;
+    if (b.matchesCount !== a.matchesCount) return b.matchesCount - a.matchesCount;
+    return a.name.localeCompare(b.name, 'pt-BR');
   });
 
   rrDrains.sort((a, b) => {
-    const rrDiff = (a.rrNet ?? Number.POSITIVE_INFINITY) - (b.rrNet ?? Number.POSITIVE_INFINITY);
-    if (rrDiff !== 0 && Number.isFinite(rrDiff)) return rrDiff;
+    const aHasRr = a.rrNet !== null;
+    const bHasRr = b.rrNet !== null;
+    if (aHasRr !== bHasRr) return aHasRr ? -1 : 1;
+    if (aHasRr && bHasRr && a.rrNet! !== b.rrNet!) return a.rrNet! - b.rrNet!;
     const wrDiff = (a.winRate ?? 101) - (b.winRate ?? 101);
     if (wrDiff !== 0) return wrDiff;
-    return b.matchesCount - a.matchesCount;
+    if (b.matchesCount !== a.matchesCount) return b.matchesCount - a.matchesCount;
+    return a.name.localeCompare(b.name, 'pt-BR');
   });
 
   return {
@@ -548,17 +581,21 @@ export function computePoolPlanInsight(input: {
   const top2AgentsSharePct =
     last20.length > 0 ? roundTo((top2Count / last20.length) * 100, 1) : null;
 
-  let verdict: PoolConcentrationVerdict = 'equilibrado';
-  if (
-    uniqueAgentsLast20 <= 3 ||
-    (top2AgentsSharePct !== null && top2AgentsSharePct >= 75)
-  ) {
-    verdict = 'focado';
-  } else if (
-    uniqueAgentsLast20 >= 6 ||
-    (top2AgentsSharePct !== null && top2AgentsSharePct < 50)
-  ) {
-    verdict = 'disperso';
+  let verdict: PoolConcentrationVerdict | null = null;
+  if (last20.length >= POOL_CONCENTRATION_MIN_MATCHES) {
+    if (
+      uniqueAgentsLast20 <= 3 ||
+      (top2AgentsSharePct !== null && top2AgentsSharePct >= 75)
+    ) {
+      verdict = 'focado';
+    } else if (
+      uniqueAgentsLast20 >= 6 ||
+      (top2AgentsSharePct !== null && top2AgentsSharePct < 50)
+    ) {
+      verdict = 'disperso';
+    } else {
+      verdict = 'equilibrado';
+    }
   }
 
   const overallCombat = computeCombatMetrics(valid);
@@ -718,8 +755,6 @@ export function computePlaystyleDiagnosisInsight(input: {
 
     if (roundSummary.clutchesAttempted >= 3 && roundSummary.clutchWinRatePct !== null) {
       clutchClosing = Math.round(clamp((roundSummary.clutchWinRatePct / 38) * 100, 0, 100));
-    } else if (roundSummary.kastPct !== null) {
-      clutchClosing = Math.round(clamp(((roundSummary.kastPct - 55) / 25) * 100, 0, 100));
     }
   }
 
@@ -780,7 +815,7 @@ export function computePlaystyleDiagnosisInsight(input: {
   if (consistency !== null && consistency >= 75) {
     strengths.push({
       code: 'HIGH_CONSISTENCY',
-      title: 'Regularidade acima da média',
+      title: 'Boa regularidade',
       evidence: `Desvio padrão de ACS em ${acsStats.stdDev} sobre média de ${acsStats.mean}.`,
     });
   }
@@ -1038,7 +1073,7 @@ export function computeRecentDriversSummary(input: {
   const positiveCandidates: CandidateDriver[] = [];
   const negativeCandidates: CandidateDriver[] = [];
 
-  // 1. Map drivers
+  // 1. Map drivers (exige >= 2 partidas no mapa)
   const byMap = new Map<string, MatchPlayerRecord[]>();
   for (const m of windowMatches) {
     const list = byMap.get(m.mapName);
@@ -1046,30 +1081,35 @@ export function computeRecentDriversSummary(input: {
     else byMap.set(m.mapName, [m]);
   }
   for (const [mapName, list] of byMap.entries()) {
+    if (list.length < 2) continue;
     const combat = computeCombatMetrics(list);
     const rr = sumRrForMatches(list, rrByMatchId);
+    const partialNote =
+      rr.rrNet !== null && rr.rrKnownMatchesCount < list.length
+        ? ` (RR conhecido em ${rr.rrKnownMatchesCount} de ${list.length})`
+        : '';
     if (rr.rrNet !== null && rr.rrNet >= 18) {
       positiveCandidates.push({
         category: 'map',
-        summaryPtBr: `${formatSignedRr(rr.rrNet)} RR em ${mapName} (${combat.wins}V-${combat.losses}D).`,
+        summaryPtBr: `${formatSignedRr(rr.rrNet)} RR em ${mapName} (${combat.wins}V-${combat.losses}D)${partialNote}.`,
         impactRr: rr.rrNet,
         score: rr.rrNet + 10,
       });
     } else if (rr.rrNet !== null && rr.rrNet <= -18) {
       negativeCandidates.push({
         category: 'map',
-        summaryPtBr: `${formatSignedRr(rr.rrNet)} RR em ${mapName} (${combat.wins}V-${combat.losses}D).`,
+        summaryPtBr: `${formatSignedRr(rr.rrNet)} RR em ${mapName} (${combat.wins}V-${combat.losses}D)${partialNote}.`,
         impactRr: rr.rrNet,
         score: Math.abs(rr.rrNet) + 10,
       });
-    } else if (list.length >= 2 && combat.winRate !== null && combat.winRate >= 75) {
+    } else if (combat.winRate !== null && combat.winRate >= 75) {
       positiveCandidates.push({
         category: 'map',
         summaryPtBr: `${combat.wins}V-${combat.losses}D em ${mapName} (${combat.winRate}% WR).`,
         impactRr: rr.rrNet,
         score: combat.wins * 10,
       });
-    } else if (list.length >= 2 && combat.winRate !== null && combat.winRate <= 25) {
+    } else if (combat.winRate !== null && combat.winRate <= 25) {
       negativeCandidates.push({
         category: 'map',
         summaryPtBr: `${combat.wins}V-${combat.losses}D em ${mapName} (${combat.winRate}% WR).`,
@@ -1079,7 +1119,7 @@ export function computeRecentDriversSummary(input: {
     }
   }
 
-  // 2. Agent drivers
+  // 2. Agent drivers (exige >= 2 partidas com o agente)
   const byAgent = new Map<string, MatchPlayerRecord[]>();
   for (const m of windowMatches) {
     const list = byAgent.get(m.agentName);
@@ -1087,30 +1127,35 @@ export function computeRecentDriversSummary(input: {
     else byAgent.set(m.agentName, [m]);
   }
   for (const [agentName, list] of byAgent.entries()) {
+    if (list.length < 2) continue;
     const combat = computeCombatMetrics(list);
     const rr = sumRrForMatches(list, rrByMatchId);
+    const partialNote =
+      rr.rrNet !== null && rr.rrKnownMatchesCount < list.length
+        ? ` (RR conhecido em ${rr.rrKnownMatchesCount} de ${list.length})`
+        : '';
     if (rr.rrNet !== null && rr.rrNet >= 18) {
       positiveCandidates.push({
         category: 'agent',
-        summaryPtBr: `${formatSignedRr(rr.rrNet)} RR jogando de ${agentName} (${combat.wins}V-${combat.losses}D).`,
+        summaryPtBr: `${formatSignedRr(rr.rrNet)} RR jogando de ${agentName} (${combat.wins}V-${combat.losses}D)${partialNote}.`,
         impactRr: rr.rrNet,
         score: rr.rrNet + 8,
       });
     } else if (rr.rrNet !== null && rr.rrNet <= -18) {
       negativeCandidates.push({
         category: 'agent',
-        summaryPtBr: `${formatSignedRr(rr.rrNet)} RR jogando de ${agentName} (${combat.wins}V-${combat.losses}D).`,
+        summaryPtBr: `${formatSignedRr(rr.rrNet)} RR jogando de ${agentName} (${combat.wins}V-${combat.losses}D)${partialNote}.`,
         impactRr: rr.rrNet,
         score: Math.abs(rr.rrNet) + 8,
       });
-    } else if (list.length >= 2 && combat.winRate !== null && combat.winRate >= 75) {
+    } else if (combat.winRate !== null && combat.winRate >= 75) {
       positiveCandidates.push({
         category: 'agent',
         summaryPtBr: `${combat.wins}V-${combat.losses}D de ${agentName} (${combat.winRate}% WR).`,
         impactRr: rr.rrNet,
         score: combat.wins * 9,
       });
-    } else if (list.length >= 2 && combat.winRate !== null && combat.winRate <= 25) {
+    } else if (combat.winRate !== null && combat.winRate <= 25) {
       negativeCandidates.push({
         category: 'agent',
         summaryPtBr: `${combat.wins}V-${combat.losses}D de ${agentName} (${combat.winRate}% WR).`,

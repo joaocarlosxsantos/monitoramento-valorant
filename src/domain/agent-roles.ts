@@ -10,6 +10,7 @@ const AGENT_ROLE_MAP: Readonly<Record<string, Exclude<AgentRole, 'unknown'>>> = 
   neon: 'duelist',
   iso: 'duelist',
   waylay: 'duelist',
+  hush: 'duelist',
 
   // Initiators
   sova: 'initiator',
@@ -28,6 +29,7 @@ const AGENT_ROLE_MAP: Readonly<Record<string, Exclude<AgentRole, 'unknown'>>> = 
   astra: 'controller',
   harbor: 'controller',
   clove: 'controller',
+  miks: 'controller',
 
   // Sentinels
   sage: 'sentinel',
@@ -36,6 +38,7 @@ const AGENT_ROLE_MAP: Readonly<Record<string, Exclude<AgentRole, 'unknown'>>> = 
   chamber: 'sentinel',
   deadlock: 'sentinel',
   vyse: 'sentinel',
+  veto: 'sentinel',
 };
 
 export const AGENT_ROLE_LABELS_PT_BR: Readonly<Record<AgentRole | 'flex', string>> = {

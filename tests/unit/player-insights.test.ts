@@ -84,12 +84,15 @@ function makeEvent(matchId: string, playedAt: string, rrDelta: number): MmrEvent
 }
 
 describe('agent-roles', () => {
-  it('resolve funções oficiais (case-insensitive) e usa fallback unknown para agente futuro', () => {
+  it('resolve funções oficiais (case-insensitive), inclui Miks/Hush/Veto e usa fallback unknown para agente futuro', () => {
     expect(getAgentRole('Jett')).toBe('duelist');
+    expect(getAgentRole('Hush')).toBe('duelist');
     expect(getAgentRole('  oMeN  ')).toBe('controller');
+    expect(getAgentRole('Miks')).toBe('controller');
     expect(getAgentRole('KAY/O')).toBe('initiator');
     expect(getAgentRole('kayo')).toBe('initiator');
     expect(getAgentRole('Killjoy')).toBe('sentinel');
+    expect(getAgentRole('Veto')).toBe('sentinel');
     expect(getAgentRole('NovoAgenteRiot2027')).toBe('unknown');
     expect(getAgentRole('')).toBe('unknown');
     expect(getAgentRole(null)).toBe('unknown');
@@ -116,21 +119,23 @@ describe('computeSessionFatigueInsight (#1)', () => {
     }
   });
 
-  it('agrupa sessões com durationMs (<= 45 min pausa) e fallback startGap (<= 90 min), calcula tiltQueue e RR poupado', () => {
+  it('agrupa sessões com durationMs (<= 45 min pausa) e fallback startGap (<= 90 min), calcula tiltQueue e RR poupado com >= 20 por faixa', () => {
     const matches: MatchPlayerRecord[] = [];
     const events: MmrEvent[] = [];
     const now = new Date('2026-12-23T22:00:00.000Z');
 
-    // 4 sessões de 4 partidas cada = 16 partidas.
-    // Partidas 1-2: vitórias fortes (+20 RR, ACS 240, K/D 1.6)
-    // Partidas 3-4: derrotas com queda individual (-20 RR, ACS 140, K/D 0.65)
-    for (let s = 0; s < 4; s++) {
-      const sessionBaseMs = now.getTime() - (3 - s) * 24 * 60 * 60 * 1000 - 3 * 60 * 60 * 1000;
+    // 10 sessões de 4 partidas cada = 40 partidas (20 na faixa 1-2, 20 na faixa 3-4).
+    // Partidas 1-2: vitórias fortes (+20 RR, ACS 240, K/D 1.8)
+    // Partidas 3-4: derrotas com queda individual consistente (-20 RR, ACS 140, K/D 0.63)
+    for (let s = 0; s < 10; s++) {
+      const sessionBaseMs = now.getTime() - (9 - s) * 24 * 60 * 60 * 1000 - 3 * 60 * 60 * 1000;
       for (let g = 0; g < 4; g++) {
         const idx = s * 4 + g;
         // Sessão 0 usa fallback durationMs=0 com startGap=50min; demais usam durationMs=35min + pausa de 10min
         const useFallback = s === 0;
-        const startedAt = new Date(sessionBaseMs + g * (useFallback ? 50 : 45) * 60 * 1000).toISOString();
+        const startedAt = new Date(
+          sessionBaseMs + g * (useFallback ? 50 : 45) * 60 * 1000,
+        ).toISOString();
         const isEarly = g < 2;
         matches.push(
           makeMatch(idx, {
@@ -161,26 +166,77 @@ describe('computeSessionFatigueInsight (#1)', () => {
     }
 
     const res = computeSessionFatigueInsight({ matches, mmrEvents: events, now });
-    expect(res.analyzedMatchesCount).toBe(16);
-    expect(res.sessionsCount).toBe(4);
-    expect(res.rrCoverageCount).toBe(16);
+    expect(res.analyzedMatchesCount).toBe(40);
+    expect(res.sessionsCount).toBe(10);
+    expect(res.rrCoverageCount).toBe(40);
     expect(res.currentSessionMatchesCount).toBe(4);
-    expect(res.buckets.find((b) => b.range === '1-2')?.matchesCount).toBe(8);
-    expect(res.buckets.find((b) => b.range === '3-4')?.matchesCount).toBe(8);
+    expect(res.buckets.find((b) => b.range === '1-2')?.matchesCount).toBe(20);
+    expect(res.buckets.find((b) => b.range === '3-4')?.matchesCount).toBe(20);
     expect(res.recommendedMaxMatchesPerSession).toBe(2);
-    expect(res.estimatedRrSavedIfStopped).toBe(160); // 8 excess matches * -20 RR
-    expect(res.verdict).toContain('3ª partida');
-    expect(res.tiltQueue.afterLossQuickCount).toBe(4); // g=3 started <20min after g=2 loss in each session
+    expect(res.estimatedRrSavedIfStopped).toBe(400); // 20 excess matches * -20 RR
+    expect(res.verdict).toContain('Tendência de queda');
+    expect(res.tiltQueue.afterLossQuickCount).toBe(10); // g=3 started <20min after g=2 loss in each session
     expect(res.tiltQueue.winRateAfterLossQuick).toBe(0);
-    expect(res.tiltQueue.rrNetAfterLossQuick).toBe(-80);
+    expect(res.tiltQueue.rrNetAfterLossQuick).toBe(-200);
+  });
+
+  it('achado #1: não dispara teto com < 20 jogos por faixa comparada nem em jogador sintético sem fadiga (50% WR)', () => {
+    const now = new Date('2026-12-23T22:00:00.000Z');
+
+    // Caso A: 16 partidas (8 por faixa) com queda forte -> amostra insuficiente por faixa
+    const smallMatches: MatchPlayerRecord[] = [];
+    for (let s = 0; s < 4; s++) {
+      const sessionBaseMs = now.getTime() - (3 - s) * 24 * 60 * 60 * 1000 - 4 * 60 * 60 * 1000;
+      for (let g = 0; g < 4; g++) {
+        const idx = s * 4 + g;
+        const isEarly = g < 2;
+        smallMatches.push(
+          makeMatch(idx, {
+            matchId: `small-${idx}`,
+            startedAt: new Date(sessionBaseMs + g * 45 * 60 * 1000).toISOString(),
+            won: isEarly,
+            kills: isEarly ? 22 : 10,
+            deaths: isEarly ? 12 : 16,
+            score: isEarly ? 4800 : 2800,
+          }),
+        );
+      }
+    }
+    const smallRes = computeSessionFatigueInsight({ matches: smallMatches, mmrEvents: [], now });
+    expect(smallRes.recommendedMaxMatchesPerSession).toBeNull();
+    expect(smallRes.verdict).toContain('Amostra insuficiente');
+
+    // Caso B: 12 sessões x 4 partidas = 48 partidas (24 por faixa), jogador sem fadiga (50% WR constante em todas as posições)
+    const noFatigueMatches: MatchPlayerRecord[] = [];
+    for (let s = 0; s < 12; s++) {
+      const sessionBaseMs = now.getTime() - (11 - s) * 24 * 60 * 60 * 1000 - 4 * 60 * 60 * 1000;
+      for (let g = 0; g < 4; g++) {
+        const idx = s * 4 + g;
+        const won = (s + g) % 2 === 0; // exatamente 50% WR em 1-2 e 50% WR em 3-4
+        noFatigueMatches.push(
+          makeMatch(idx, {
+            matchId: `nf-${idx}`,
+            startedAt: new Date(sessionBaseMs + g * 45 * 60 * 1000).toISOString(),
+            won,
+            kills: 16,
+            deaths: 14,
+            score: 4100,
+          }),
+        );
+      }
+    }
+    const nfRes = computeSessionFatigueInsight({ matches: noFatigueMatches, mmrEvents: [], now });
+    expect(nfRes.recommendedMaxMatchesPerSession).toBeNull();
+    expect(nfRes.estimatedRrSavedIfStopped).toBeNull();
+    expect(nfRes.verdict).toContain('permanece estável');
   });
 
   it('mitiga viés de sobrevivência: não recomenda teto baixo quando WR cai mas ACS/K/D/KAST permanecem estáveis', () => {
     const matches: MatchPlayerRecord[] = [];
     const now = new Date('2026-12-23T22:00:00.000Z');
 
-    for (let s = 0; s < 4; s++) {
-      const sessionBaseMs = now.getTime() - (3 - s) * 24 * 60 * 60 * 1000 - 4 * 60 * 60 * 1000;
+    for (let s = 0; s < 10; s++) {
+      const sessionBaseMs = now.getTime() - (9 - s) * 24 * 60 * 60 * 1000 - 4 * 60 * 60 * 1000;
       for (let g = 0; g < 4; g++) {
         const idx = s * 4 + g;
         const startedAt = new Date(sessionBaseMs + g * 45 * 60 * 1000).toISOString();
@@ -295,6 +351,78 @@ describe('computePoolPlanInsight (#2)', () => {
     expect(reynaDrain).toBeDefined();
     expect(reynaDrain?.reasonPtBr.toLowerCase()).toContain('evite');
   });
+
+  it('achados #2, #4, #8 e #10: não marca dreno com RR positivo, ordena drenos transitivamente com RR nulo e devolve verdict=null com < 5 jogos', () => {
+    // #10: < 5 partidas -> poolConcentration.verdict === null
+    const tiny = computePoolPlanInsight({
+      matches: [makeMatch(0), makeMatch(1), makeMatch(2)],
+      mmrEvents: [],
+    });
+    expect(tiny.poolConcentration.verdict).toBeNull();
+
+    // #2: Lotus 2V-3D (40% WR) mas RR líquido +5 (+25 +25 -15 -15 -15) -> NÃO entra em rrDrains
+    const matches: MatchPlayerRecord[] = [];
+    const events: MmrEvent[] = [];
+    const lotusDeltas = [25, 25, -15, -15, -15];
+    for (let i = 0; i < 5; i++) {
+      const m = makeMatch(i, {
+        matchId: `lotus-pos-${i}`,
+        mapName: 'Lotus',
+        agentName: 'Omen',
+        won: i < 2,
+        kills: 10,
+        deaths: 15,
+        score: 2600,
+      });
+      matches.push(m);
+      events.push(makeEvent(m.matchId, m.startedAt, lotusDeltas[i]!));
+    }
+
+    // #4: 4 mapas em dreno (um sem RR, e outros com -98, -20, -12). Independentemente da ordem, -98 e -20 devem ficar no top 2!
+    const drainConfigs: Array<{ map: string; deltas: Array<number | null> }> = [
+      { map: 'Icebox', deltas: [null, null, null] }, // RR nulo, WR 0%
+      { map: 'Split', deltas: [-4, -4, -4] }, // -12 RR
+      { map: 'Haven', deltas: [-7, -7, -6] }, // -20 RR
+      { map: 'Breeze', deltas: [-33, -33, -32] }, // -98 RR
+    ];
+    let idx = 20;
+    for (const cfg of drainConfigs) {
+      for (const delta of cfg.deltas) {
+        const m = makeMatch(idx++, {
+          matchId: `drain-${cfg.map}-${idx}`,
+          mapName: cfg.map,
+          agentName: 'Reyna',
+          won: false,
+          kills: 8,
+          deaths: 16,
+          score: 2200,
+        });
+        matches.push(m);
+        if (delta !== null) {
+          events.push(makeEvent(m.matchId, m.startedAt, delta));
+        }
+      }
+    }
+
+    const res = computePoolPlanInsight({ matches, mmrEvents: events });
+    expect(res.maps.rrDrains.some((m) => m.name === 'Lotus')).toBe(false);
+    expect(res.maps.rrDrains.map((m) => m.name)).toEqual(['Breeze', 'Haven']);
+
+    // Testa também a ordem reversa para garantir transitividade independente da ordem de entrada
+    const resReversed = computePoolPlanInsight({
+      matches: [...matches].reverse(),
+      mmrEvents: [...events].reverse(),
+    });
+    expect(resReversed.maps.rrDrains.map((m) => m.name)).toEqual(['Breeze', 'Haven']);
+
+    // #2 (RR null): mapa com WR baixo e sem RR fala em "WR baixo", nunca "perda de saldo"
+    const nullOnly = computePoolPlanInsight({
+      matches: matches.filter((m) => m.mapName === 'Icebox'),
+      mmrEvents: [],
+    });
+    expect(nullOnly.maps.rrDrains[0]?.reasonPtBr).toContain('WR baixo');
+    expect(nullOnly.maps.rrDrains[0]?.reasonPtBr).not.toContain('perda de saldo');
+  });
 });
 
 describe('computePlaystyleDiagnosisInsight (#3)', () => {
@@ -354,6 +482,36 @@ describe('computePlaystyleDiagnosisInsight (#3)', () => {
     expect(diag.primaryRole).toBe('flex');
     expect(diag.roleSharePct).toBe(0);
     expect(diag.pillars.combatImpact).not.toBeNull();
+  });
+
+  it('achados #3, #5 e #12: devolve clutchClosing=null com < 3 clutches, reconhece Veto como sentinel e usa título Boa regularidade', () => {
+    const matches = Array.from({ length: 10 }, (_, i) =>
+      makeMatch(i, {
+        matchId: `veto-${i}`,
+        agentName: 'Veto',
+        score: 4200, // ACS perfeitamente constante -> consistency 100
+        damageDealt: 2400, // ADR 120 (neutro)
+        damageReceived: 2400,
+        roundStats: {
+          roundsCount: 20,
+          firstBloods: 1,
+          firstDeaths: 1,
+          kastRounds: 16, // 80% KAST
+          clutchesWon: 0,
+          clutchesAttempted: i < 2 ? 1 : 0, // apenas 2 clutches no total (< 3)
+          plants: 1,
+          defuses: 1,
+          weaponKills: { Vandal: 14 },
+        },
+      }),
+    );
+
+    const diag = computePlaystyleDiagnosisInsight({ matches });
+    expect(diag.primaryRole).toBe('sentinel');
+    expect(diag.roleSharePct).toBe(100);
+    expect(diag.pillars.clutchClosing).toBeNull();
+    expect(diag.strengths.some((s) => s.title === 'Boa regularidade')).toBe(true);
+    expect(diag.strengths.some((s) => s.title.includes('acima da média'))).toBe(false);
   });
 });
 
@@ -466,6 +624,52 @@ describe('computeRecentDriversSummary (#5)', () => {
     const negCategories = new Set(res.negativeDrivers.map((d) => d.category));
     expect(posCategories.size).toBe(res.positiveDrivers.length);
     expect(negCategories.size).toBe(res.negativeDrivers.length);
+  });
+
+  it('achado #6: um único jogo no mapa ou agente não vira driver da semana (exige >= 2)', () => {
+    const now = new Date('2026-12-23T18:00:00.000Z');
+    const matches = [
+      makeMatch(0, {
+        matchId: 'single-1',
+        startedAt: '2026-12-22T15:00:00.000Z',
+        mapName: 'Lotus',
+        agentName: 'Fade',
+        won: true,
+      }),
+      makeMatch(1, {
+        matchId: 'single-2',
+        startedAt: '2026-12-21T15:00:00.000Z',
+        mapName: 'Ascent',
+        agentName: 'Jett',
+        won: true,
+      }),
+      makeMatch(2, {
+        matchId: 'single-3',
+        startedAt: '2026-12-20T15:00:00.000Z',
+        mapName: 'Bind',
+        agentName: 'Omen',
+        won: false,
+      }),
+    ];
+    const events = [
+      makeEvent('single-1', '2026-12-22T15:00:00.000Z', 25),
+      makeEvent('single-2', '2026-12-21T15:00:00.000Z', 20),
+      makeEvent('single-3', '2026-12-20T15:00:00.000Z', -25),
+    ];
+
+    const res = computeRecentDriversSummary({
+      matches,
+      mmrEvents: events,
+      timezone: 'America/Sao_Paulo',
+      now,
+    });
+    expect(res.matchesCount).toBe(3);
+    expect(res.positiveDrivers.some((d) => d.category === 'map' || d.category === 'agent')).toBe(
+      false,
+    );
+    expect(res.negativeDrivers.some((d) => d.category === 'map' || d.category === 'agent')).toBe(
+      false,
+    );
   });
 
   it('buildPlayerInsightsSummary agrega todos os 5 blocos de forma determinística', () => {
