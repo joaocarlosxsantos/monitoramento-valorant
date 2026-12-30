@@ -2,6 +2,7 @@
 
 import {
   Activity,
+  Brain,
   CalendarDays,
   Clock,
   Crosshair,
@@ -35,6 +36,7 @@ export const LEFT_RAIL_NAV_ITEMS: readonly DashboardNavItem[] = [
   { id: 'resumo-hoje', label: 'Resumo de Hoje', shortLabel: 'Resumo', icon: Flame },
   { id: 'timeline-7d', label: 'Últimos 7 Dias', shortLabel: '7 Dias', icon: CalendarDays },
   { id: 'evolucao-rr', label: 'Evolução de RR', shortLabel: 'Evolução', icon: Activity },
+  { id: 'insights', label: 'Coach & Insights', shortLabel: 'Insights', icon: Brain },
   { id: 'historico', label: 'Histórico / Abas', shortLabel: 'Histórico', icon: History },
   { id: 'recordes', label: 'Recordes', shortLabel: 'Recordes', icon: Trophy },
   { id: 'rounds', label: 'Rounds & Armas', shortLabel: 'Rounds', icon: Crosshair },
@@ -45,6 +47,7 @@ export const QUICK_NAV_ITEMS: readonly DashboardNavItem[] = [
   { id: 'resumo-hoje', label: 'Resumo de Hoje', shortLabel: 'Resumo', icon: Flame },
   { id: 'timeline-7d', label: 'Últimos 7 Dias', shortLabel: '7 Dias', icon: CalendarDays },
   { id: 'evolucao-rr', label: 'Evolução de RR', shortLabel: 'Evolução', icon: Activity },
+  { id: 'insights', label: 'Coach & Insights', shortLabel: 'Insights', icon: Brain },
   { id: 'historico', label: 'Histórico', shortLabel: 'Histórico', icon: History },
   { id: 'recordes', label: 'Recordes', shortLabel: 'Recordes', icon: Trophy },
   { id: 'rounds', label: 'Rounds', shortLabel: 'Rounds', icon: Crosshair },
@@ -235,7 +238,7 @@ export function DashboardLeftRail({
   }
 
   return (
-    <div className="space-y-2 rounded-xl border border-white/[0.08] bg-[#0F141D]/90 p-2.5 shadow-lg shadow-black/20">
+    <div className="space-y-1.5 rounded-xl border border-white/[0.08] bg-[#0F141D]/90 p-2.5 shadow-lg shadow-black/20">
       {/* Mini-status tático */}
       <div className="space-y-1.5 border-b border-white/[0.07] pb-2">
         <div className="flex items-center justify-between gap-1.5">
@@ -294,7 +297,7 @@ export function DashboardLeftRail({
               aria-current={isActive ? 'location' : undefined}
               onClick={(event) => handleNavClick(event, item.id)}
               className={cn(
-                'flex min-h-10 items-center gap-2 rounded-lg border-l-2 px-2.5 py-1.5 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-[#FF4655]',
+                'flex min-h-8 items-center gap-2 rounded-lg border-l-2 px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-[#FF4655]',
                 isActive
                   ? 'border-[#FF4655] bg-white/[0.06] text-white'
                   : 'border-transparent text-slate-400 hover:bg-white/[0.04] hover:text-slate-100',
@@ -317,7 +320,7 @@ export function DashboardLeftRail({
           disabled={syncDisabled}
           onClick={onSync}
           className={cn(
-            'inline-flex min-h-10 w-full items-center justify-center gap-2 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-[#FF4655] tabular-nums',
+            'inline-flex min-h-9 w-full items-center justify-center gap-2 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-[#FF4655] tabular-nums',
             syncDisabled
               ? 'cursor-not-allowed border border-white/12 bg-white/[0.04] text-slate-300'
               : 'cursor-pointer bg-[#D62839] text-white hover:bg-[#e03243]',

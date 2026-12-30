@@ -24,6 +24,8 @@ import { MatchHistoryTable } from './match-history-table';
 import { OverviewKpiGrid } from './overview-kpi-grid';
 import { PartyStatsSection } from './party-stats-section';
 import { PersonalRecordsBlock } from './personal-records-block';
+import { PlayerInsightsSection } from './player-insights-section';
+import { PoolPlanBanner } from './pool-plan-banner';
 import { RankProgressCard } from './rank-progress-card';
 import { RoundStatsSection } from './round-stats-section';
 import { RrDailyTimelineCard } from './rr-daily-timeline';
@@ -507,7 +509,10 @@ export function PlayerDashboardClient({
             id="timeline-7d"
             className="scroll-mt-24 lg:scroll-mt-32 wide:scroll-mt-20"
           >
-            <RrDailyTimelineCard timeline={data.rrTimeline} />
+            <RrDailyTimelineCard
+              timeline={data.rrTimeline}
+              recentDrivers={data.insights?.recentDrivers}
+            />
           </section>
 
           <section
@@ -523,6 +528,15 @@ export function PlayerDashboardClient({
           >
             <RrEvolutionChart history={data.rrHistory} />
           </section>
+
+          {data.insights && (
+            <section
+              id="insights"
+              className="scroll-mt-24 lg:scroll-mt-32 wide:scroll-mt-20"
+            >
+              <PlayerInsightsSection insights={data.insights} />
+            </section>
+          )}
 
           <section
             id="historico"
@@ -572,13 +586,25 @@ export function PlayerDashboardClient({
                 />
               </div>
             )}
-            {activeTab === 'agents' && <AgentsPerformanceTable agents={data.agents} />}
+            {activeTab === 'agents' && (
+              <div className="space-y-4">
+                {data.insights && (
+                  <PoolPlanBanner poolPlan={data.insights.poolPlan} scope="agents" />
+                )}
+                <AgentsPerformanceTable agents={data.agents} />
+              </div>
+            )}
             {activeTab === 'maps' && (
-              <MapsPerformanceGrid
-                maps={data.maps}
-                bestAgentByMap={data.bestAgentByMap}
-                analyticsFallback={data.meta.analyticsFallback}
-              />
+              <div className="space-y-4">
+                {data.insights && (
+                  <PoolPlanBanner poolPlan={data.insights.poolPlan} scope="maps" />
+                )}
+                <MapsPerformanceGrid
+                  maps={data.maps}
+                  bestAgentByMap={data.bestAgentByMap}
+                  analyticsFallback={data.meta.analyticsFallback}
+                />
+              </div>
             )}
           </section>
         </div>

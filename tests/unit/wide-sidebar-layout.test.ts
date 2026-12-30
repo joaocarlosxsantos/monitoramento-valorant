@@ -317,7 +317,7 @@ describe('DashboardLeftRail and DashboardQuickNavBar', () => {
     }
   });
 
-  it('renders all 7 left rail anchor links, mini-status and sync cooldown', () => {
+  it('renders all 8 left rail anchor links, mini-status and sync cooldown', () => {
     const html = renderToStaticMarkup(
       React.createElement(DashboardLeftRail, {
         account: sampleAccount,
@@ -328,7 +328,8 @@ describe('DashboardLeftRail and DashboardQuickNavBar', () => {
       }),
     );
 
-    expect(LEFT_RAIL_NAV_ITEMS).toHaveLength(7);
+    expect(LEFT_RAIL_NAV_ITEMS).toHaveLength(8);
+    expect(LEFT_RAIL_NAV_ITEMS.some((item) => item.id === 'insights')).toBe(true);
     for (const item of LEFT_RAIL_NAV_ITEMS) {
       expect(html).toContain(`href="#${item.id}"`);
       expect(html).toContain(item.label.replace('&', '&amp;'));
@@ -341,14 +342,15 @@ describe('DashboardLeftRail and DashboardQuickNavBar', () => {
     expect(html).toContain('disabled=""');
   });
 
-  it('renders all 8 quick nav links and today RR pill', () => {
+  it('renders all 9 quick nav links and today RR pill', () => {
     const html = renderToStaticMarkup(
       React.createElement(DashboardQuickNavBar, {
         today: sampleToday,
       }),
     );
 
-    expect(QUICK_NAV_ITEMS).toHaveLength(8);
+    expect(QUICK_NAV_ITEMS).toHaveLength(9);
+    expect(QUICK_NAV_ITEMS.some((item) => item.id === 'insights')).toBe(true);
     for (const item of QUICK_NAV_ITEMS) {
       expect(html).toContain(`href="#${item.id}"`);
       expect(html).toContain(item.shortLabel);
@@ -395,7 +397,7 @@ describe('DashboardLeftRail and DashboardQuickNavBar', () => {
       }),
     );
     expect(html).toContain('bg-[#D62839]');
-    expect(html).toContain('min-h-10');
+    expect(html).toContain('min-h-9');
   });
 
   it('detects prefers-reduced-motion safely', () => {
