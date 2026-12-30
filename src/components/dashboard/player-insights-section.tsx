@@ -11,7 +11,7 @@ import {
   Target,
   Timer,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useRef, useState, type KeyboardEvent } from 'react';
 import { KiboBadge, KiboCard } from '@/components/ui/kibo-primitives';
 import { AGENT_ROLE_LABELS_PT_BR } from '@/domain/agent-roles';
 import type {
@@ -666,26 +666,45 @@ export function PlayerInsightsSection({
   initialTab?: InsightsTabId;
 }) {
   const [activeTab, setActiveTab] = useState<InsightsTabId>(initialTab);
+  const tabRefs = useRef<Partial<Record<InsightsTabId, HTMLButtonElement | null>>>({});
 
   const tabs: Array<{ id: InsightsTabId; label: string; shortLabel: string }> = [
-    { id: 'coach', label: 'Diagnóstico do Coach', shortLabel: 'Coach' },
-    { id: 'session', label: 'Sessão, Fadiga & Tilt', shortLabel: 'Sessão & Tilt' },
-    { id: 'consistency', label: 'Consistência & Fechamento', shortLabel: 'Consistência' },
+    { id: 'coach', label: 'Coach', shortLabel: 'Coach' },
+    { id: 'session', label: 'Sessão & Fadiga', shortLabel: 'Sessão' },
+    { id: 'consistency', label: 'Consistência', shortLabel: 'Consistência' },
   ];
 
   const activeSessionCount = insights.sessionFatigue.currentSessionMatchesCount;
 
+  function handleTabKeyDown(event: KeyboardEvent<HTMLButtonElement>, index: number) {
+    let nextIndex: number | null = null;
+    if (event.key === 'ArrowRight') {
+      nextIndex = (index + 1) % tabs.length;
+    } else if (event.key === 'ArrowLeft') {
+      nextIndex = (index - 1 + tabs.length) % tabs.length;
+    } else if (event.key === 'Home') {
+      nextIndex = 0;
+    } else if (event.key === 'End') {
+      nextIndex = tabs.length - 1;
+    }
+    if (nextIndex === null) return;
+    event.preventDefault();
+    const nextTab = tabs[nextIndex]!;
+    setActiveTab(nextTab.id);
+    tabRefs.current[nextTab.id]?.focus();
+  }
+
   return (
     <KiboCard className="border-white/[0.08] p-4 sm:p-5">
       <div className="space-y-4">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
           <div className="flex min-w-0 items-center gap-2">
             <Brain className="h-4 w-4 shrink-0 text-[#FF4655]" aria-hidden="true" />
-            <h3 className="text-xs font-bold uppercase tracking-widest text-slate-200">
+            <h3 className="truncate text-xs font-bold uppercase tracking-widest text-slate-200">
               Coach &amp; Insights Acionáveis
             </h3>
             {activeSessionCount > 0 && (
-              <KiboBadge variant="cyan" className="hidden sm:inline-flex font-mono text-[11px]">
+              <KiboBadge variant="cyan" className="hidden shrink-0 sm:inline-flex font-mono text-[11px]">
                 Sessão: {activeSessionCount}
               </KiboBadge>
             )}
@@ -694,21 +713,26 @@ export function PlayerInsightsSection({
           <div
             role="tablist"
             aria-label="Visões de insights acionáveis"
-            className="inline-flex flex-wrap items-center gap-1 rounded-lg border border-white/[0.08] bg-[#0F141D] p-1"
+            className="inline-flex shrink-0 flex-wrap items-center gap-1 rounded-lg border border-white/[0.08] bg-[#0F141D] p-1 sm:flex-nowrap"
           >
-            {tabs.map((tab) => {
+            {tabs.map((tab, index) => {
               const isActive = activeTab === tab.id;
               return (
                 <button
                   key={tab.id}
+                  ref={(el) => {
+                    tabRefs.current[tab.id] = el;
+                  }}
                   id={`insights-tab-${tab.id}`}
                   role="tab"
                   type="button"
+                  tabIndex={isActive ? 0 : -1}
                   aria-selected={isActive}
-                  aria-controls={`insights-panel-${tab.id}`}
+                  aria-controls={isActive ? `insights-panel-${tab.id}` : undefined}
                   onClick={() => setActiveTab(tab.id)}
+                  onKeyDown={(event) => handleTabKeyDown(event, index)}
                   className={cn(
-                    'min-h-11 cursor-pointer rounded-md px-3 py-1.5 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-[#FF4655]',
+                    'min-h-11 shrink-0 cursor-pointer whitespace-nowrap rounded-md px-2.5 py-1.5 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-[#FF4655] sm:px-3',
                     isActive
                       ? 'bg-[#D62839] text-white'
                       : 'text-slate-300 hover:bg-white/[0.05] hover:text-white',

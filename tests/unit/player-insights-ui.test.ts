@@ -329,6 +329,11 @@ describe('PlayerInsightsSection (#3 Coach, #1 Sessão/Fadiga, #4 Consistência)'
 
     expect(html).toContain('Coach &amp; Insights Acionáveis');
     expect(html).toContain('bg-[#D62839]');
+    expect(html).toContain('whitespace-nowrap');
+    expect(html).toContain('aria-controls="insights-panel-coach"');
+    expect(html).not.toContain('aria-controls="insights-panel-session"');
+    expect(html).toContain('tabindex="0"');
+    expect(html).toContain('tabindex="-1"');
     expect(html).toContain('Função: Controlador');
     expect(html).toContain('Abertura (Duelos)');
     expect(html).toContain('76/100');
@@ -552,9 +557,9 @@ describe('PoolPlanBanner (#2 Plano de Pool)', () => {
     expect(html).toContain('Reyna');
   });
 
-  it('omits poolConcentration badge when verdict is null and handles empty groups cleanly', () => {
-    const emptyPlan: PoolPlanInsight = {
-      analyzedMatchesCount: 3,
+  it('omits poolConcentration badge when verdict is null and distinguishes insufficient sample vs balanced pool', () => {
+    const insufficientPlan: PoolPlanInsight = {
+      analyzedMatchesCount: 2,
       rrCoverageCount: 1,
       poolConcentration: {
         uniqueAgentsLast20: 2,
@@ -565,16 +570,34 @@ describe('PoolPlanBanner (#2 Plano de Pool)', () => {
       agents: { pillars: [], needsAdjustment: [], rrDrains: [] },
     };
 
-    const html = renderToStaticMarkup(
+    const insufficientHtml = renderToStaticMarkup(
       React.createElement(PoolPlanBanner, {
-        poolPlan: emptyPlan,
+        poolPlan: insufficientPlan,
         scope: 'agents',
       }),
     );
 
-    expect(html).toContain('Amostra insuficiente para classificar pilares ou drenos de RR');
-    expect(html).not.toContain('Pool focado');
-    expect(html).not.toContain('Pool equilibrado');
-    expect(html).not.toContain('Pool disperso');
+    expect(insufficientHtml).toContain('Amostra insuficiente para classificar pilares ou drenos de RR');
+    expect(insufficientHtml).not.toContain('Pool focado');
+    expect(insufficientHtml).not.toContain('Pool equilibrado');
+    expect(insufficientHtml).not.toContain('Pool disperso');
+
+    const balancedPlan: PoolPlanInsight = {
+      ...insufficientPlan,
+      analyzedMatchesCount: 12,
+      rrCoverageCount: 10,
+    };
+
+    const balancedHtml = renderToStaticMarkup(
+      React.createElement(PoolPlanBanner, {
+        poolPlan: balancedPlan,
+        scope: 'maps',
+      }),
+    );
+
+    expect(balancedHtml).toContain(
+      'Sem destaques extremos na amostra atual (desempenho equilibrado entre os mapas).',
+    );
+    expect(balancedHtml).not.toContain('Amostra insuficiente');
   });
 });

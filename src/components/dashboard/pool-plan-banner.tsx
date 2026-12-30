@@ -172,7 +172,9 @@ export function PoolPlanBanner({
     : null;
 
   const entityPlural = scope === 'maps' ? 'Mapas' : 'Agentes';
+  const entityPluralLower = scope === 'maps' ? 'mapas' : 'agentes';
   const entitySingular = scope === 'maps' ? 'mapa' : 'agente';
+  const isInsufficientSample = poolPlan.analyzedMatchesCount < 3;
 
   return (
     <KiboCard className="border-white/[0.08] p-4 sm:p-5">
@@ -215,8 +217,9 @@ export function PoolPlanBanner({
           <div className="flex items-center gap-2 rounded-lg border border-dashed border-white/10 bg-[#0F141D]/60 px-3.5 py-3 text-xs text-slate-300">
             <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400" aria-hidden="true" />
             <span>
-              Amostra insuficiente para classificar pilares ou drenos de RR (mínimo de 3 partidas
-              decididas por {entitySingular}).
+              {isInsufficientSample
+                ? `Amostra insuficiente para classificar pilares ou drenos de RR (mínimo de 3 partidas decididas por ${entitySingular}).`
+                : `Sem destaques extremos na amostra atual (desempenho equilibrado entre os ${entityPluralLower}).`}
             </span>
           </div>
         ) : (
