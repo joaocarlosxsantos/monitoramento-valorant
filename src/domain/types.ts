@@ -492,6 +492,164 @@ export interface HistoryBackfillResponse {
   backfill: HistoryBackfillMeta;
 }
 
+export type SessionBucketRange = '1-2' | '3-4' | '5+';
+
+export interface SessionFatigueBucket {
+  range: SessionBucketRange;
+  matchesCount: number;
+  winRate: number | null;
+  kd: number | null;
+  acs: number | null;
+  rrNet: number | null;
+  rrKnownMatchesCount: number;
+  isSmallSample: boolean;
+}
+
+export interface SessionTiltQueueMetrics {
+  afterLossQuickCount: number;
+  winRateAfterLossQuick: number | null;
+  rrNetAfterLossQuick: number | null;
+  rrKnownAfterLossQuickCount: number;
+  baselineWinRate: number | null;
+}
+
+export interface SessionFatigueInsight {
+  analyzedMatchesCount: number;
+  sessionsCount: number;
+  rrCoverageCount: number;
+  currentSessionMatchesCount: number;
+  buckets: SessionFatigueBucket[];
+  tiltQueue: SessionTiltQueueMetrics;
+  recommendedMaxMatchesPerSession: number | null;
+  estimatedRrSavedIfStopped: number | null;
+  verdict: string | null;
+}
+
+export type PoolConcentrationVerdict = 'focado' | 'equilibrado' | 'disperso';
+export type PoolItemClassification = 'pillar' | 'needs_adjustment' | 'rr_drain';
+
+export interface PoolRecommendationItem {
+  name: string;
+  bestPair?: string | null;
+  matchesCount: number;
+  wins: number;
+  losses: number;
+  draws: number;
+  winRate: number | null;
+  acs: number | null;
+  kd: number | null;
+  rrNet: number | null;
+  rrKnownMatchesCount: number;
+  classification: PoolItemClassification;
+  reasonPtBr: string;
+  isSmallSample: boolean;
+}
+
+export interface PoolGroupRecommendations {
+  pillars: PoolRecommendationItem[];
+  needsAdjustment: PoolRecommendationItem[];
+  rrDrains: PoolRecommendationItem[];
+}
+
+export interface PoolPlanInsight {
+  analyzedMatchesCount: number;
+  rrCoverageCount: number;
+  poolConcentration: {
+    uniqueAgentsLast20: number;
+    top2AgentsSharePct: number | null;
+    verdict: PoolConcentrationVerdict | null;
+  };
+  maps: PoolGroupRecommendations;
+  agents: PoolGroupRecommendations;
+}
+
+export type PrimaryPlaystyleRole = 'duelist' | 'initiator' | 'controller' | 'sentinel' | 'flex';
+
+export interface PlaystyleStrengthItem {
+  code: string;
+  title: string;
+  evidence: string;
+}
+
+export interface PlaystyleFocusItem {
+  code: string;
+  title: string;
+  evidence: string;
+  actionTip: string;
+}
+
+export interface PlaystyleDiagnosisInsight {
+  analyzedMatchesCount: number;
+  roundStatsMatchesCount: number;
+  primaryRole: PrimaryPlaystyleRole;
+  roleSharePct: number;
+  pillars: {
+    opening: number | null;
+    combatImpact: number | null;
+    kastDiscipline: number | null;
+    clutchClosing: number | null;
+    consistency: number | null;
+  };
+  strengths: PlaystyleStrengthItem[];
+  focusAreas: PlaystyleFocusItem[];
+}
+
+export type AcsConsistencyLabel = 'muito_consistente' | 'regular' | 'oscilante';
+
+export interface ConsistencyImpactInsight {
+  analyzedMatchesCount: number;
+  acsDistribution: {
+    p20: number | null;
+    p50: number | null;
+    p80: number | null;
+    stdDev: number | null;
+    label: AcsConsistencyLabel | null;
+  };
+  winVsLoss: {
+    winsCount: number;
+    lossesCount: number;
+    acsInWins: number | null;
+    acsInLosses: number | null;
+    kdInWins: number | null;
+    kdInLosses: number | null;
+    kastInWins: number | null;
+    kastInLosses: number | null;
+    diagnosisPtBr: string | null;
+  };
+  closeMatches: {
+    matchesCount: number;
+    wins: number;
+    losses: number;
+    draws: number;
+    winRate: number | null;
+    isSmallSample: boolean;
+  };
+}
+
+export type RecentDriverCategory = 'map' | 'agent' | 'party' | 'time' | 'session' | 'combat';
+
+export interface RecentDriverItem {
+  category: RecentDriverCategory;
+  summaryPtBr: string;
+  impactRr: number | null;
+}
+
+export interface RecentDriversSummary {
+  windowLabel: string;
+  matchesCount: number;
+  rrNet: number | null;
+  positiveDrivers: RecentDriverItem[];
+  negativeDrivers: RecentDriverItem[];
+}
+
+export interface PlayerInsightsSummary {
+  sessionFatigue: SessionFatigueInsight;
+  poolPlan: PoolPlanInsight;
+  playstyleDiagnosis: PlaystyleDiagnosisInsight;
+  consistencyImpact: ConsistencyImpactInsight;
+  recentDrivers: RecentDriversSummary;
+}
+
 export interface PlayerDashboardResponse {
   meta: DashboardMeta;
   account: AccountProfile;
@@ -507,6 +665,7 @@ export interface PlayerDashboardResponse {
   partyStats: PartyStatsSummary;
   timePerformance: TimePerformanceSummary;
   roundStats: RoundStatsSummary;
+  insights: PlayerInsightsSummary;
   recentMatches: MatchHistoryItem[];
   matchesPagination: MatchesPagination;
 }

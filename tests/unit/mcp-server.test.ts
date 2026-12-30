@@ -295,6 +295,7 @@ describe('MCP protocol & route handler', () => {
         'valorant_weekly_report',
         'valorant_player_overview',
         'valorant_player_analytics',
+        'valorant_player_insights',
         'valorant_match_history',
         'valorant_match_detail',
       ]);
@@ -499,6 +500,10 @@ describe('MCP protocol & route handler', () => {
       expect(toolResult.structuredContent.staleReason).toBeNull();
       expect(toolResult.structuredContent.lastSyncedAt).toBe('2026-12-23T10:00:00.000Z');
       expect((toolResult.structuredContent.rank as { currentRr: number }).currentRr).toBe(78);
+      expect(toolResult.structuredContent.drivers).toBeDefined();
+      expect(
+        (toolResult.structuredContent.drivers as { matchesCount: number }).matchesCount,
+      ).toBe(1);
     }
   });
 
@@ -2598,6 +2603,7 @@ describe('MCP full API tools (overview, analytics, history, detail, quota & secu
     for (const toolName of [
       'valorant_player_overview',
       'valorant_player_analytics',
+      'valorant_player_insights',
       'valorant_match_history',
     ]) {
       const res = await handleMcpJsonRpcRequest({
@@ -2785,6 +2791,146 @@ describe('MCP full API tools (overview, analytics, history, detail, quota & secu
       };
       expect(res.isError).toBe(true);
       expect(res.content[0]?.text).toContain('número inteiro');
+    }
+  });
+
+  it('valorant_player_insights retorna todas as 5 seções, filtra sections, respeita cache_only e valida .strict()', async () => {
+    setupStoredFullAccount();
+    const selectProviderSpy = vi.fn().mockImplementation(() => {
+      throw new Error('HENRIK_API_KEY ausente');
+    });
+    overrideMock('@/providers/factory', () => ({
+      selectValorantProvider: selectProviderSpy,
+    }));
+
+    const { handleMcpJsonRpcRequest } = await import('@/server/mcp/server');
+
+    // 1. Todas as 5 seções em cache_only (sem exigir HENRIK_API_KEY)
+    const fullRes = await handleMcpJsonRpcRequest({
+      jsonrpc: '2.0',
+      id: 'insights-full',
+      method: 'tools/call',
+      params: {
+        name: 'valorant_player_insights',
+        arguments: {
+          region: 'br',
+          name: 'AstraPlayer',
+          tag: 'BR1',
+          sync: 'cache_only',
+        },
+      },
+    });
+    expect(selectProviderSpy).not.toHaveBeenCalled();
+    expect(fullRes.kind).toBe('response');
+    if (fullRes.kind === 'response') {
+      const res = (fullRes.body as RpcBody).result as {
+        isError: boolean;
+        structuredContent: Record<string, unknown>;
+      };
+      expect(res.isError).toBe(false);
+      expect(res.structuredContent.sessionFatigue).toBeDefined();
+      expect(res.structuredContent.poolPlan).toBeDefined();
+      expect(res.structuredContent.playstyleDiagnosis).toBeDefined();
+      expect(res.structuredContent.consistencyImpact).toBeDefined();
+      expect(res.structuredContent.recentDrivers).toBeDefined();
+    }
+
+    // 2. Filtro de sections
+    const filteredRes = await handleMcpJsonRpcRequest({
+      jsonrpc: '2.0',
+      id: 'insights-filtered',
+      method: 'tools/call',
+      params: {
+        name: 'valorant_player_insights',
+        arguments: {
+          region: 'br',
+          name: 'AstraPlayer',
+          tag: 'BR1',
+          sections: ['session_fatigue', 'recent_drivers'],
+          sync: 'cache_only',
+        },
+      },
+    });
+    expect(filteredRes.kind).toBe('response');
+    if (filteredRes.kind === 'response') {
+      const res = (filteredRes.body as RpcBody).result as {
+        isError: boolean;
+        structuredContent: Record<string, unknown>;
+      };
+      expect(res.isError).toBe(false);
+      expect(res.structuredContent.sessionFatigue).toBeDefined();
+      expect(res.structuredContent.recentDrivers).toBeDefined();
+      expect(res.structuredContent.poolPlan).toBeUndefined();
+      expect(res.structuredContent.playstyleDiagnosis).toBeUndefined();
+      expect(res.structuredContent.consistencyImpact).toBeUndefined();
+    }
+
+    // 3. Rejeita parâmetro desconhecido (.strict)
+    const strictRes = await handleMcpJsonRpcRequest({
+      jsonrpc: '2.0',
+      id: 'insights-strict',
+      method: 'tools/call',
+      params: {
+        name: 'valorant_player_insights',
+        arguments: {
+          region: 'br',
+          name: 'AstraPlayer',
+          tag: 'BR1',
+          foo: 'bar',
+        },
+      },
+    });
+    expect(strictRes.kind).toBe('response');
+    if (strictRes.kind === 'response') {
+      const res = (strictRes.body as RpcBody).result as {
+        isError: boolean;
+        content: { text: string }[];
+      };
+      expect(res.isError).toBe(true);
+      expect(res.content[0]?.text).toContain('Parâmetro desconhecido: foo');
+    }
+  });
+
+  it('valorant_player_insights marca stale=true quando getMmrEventsByMatchIds falha no banco', async () => {
+    const match = makeStoredMatch('m-mmr-fail', '2026-12-22T20:00:00.000Z');
+    setupStoredFullAccount({ matches: [match], events: [] });
+    overrideMock('@/db/repositories/mmr.repo', () => ({
+      getRecentMmrEvents: vi.fn().mockResolvedValue([]),
+      getMmrEventsSince: vi.fn().mockResolvedValue([]),
+      getMmrEventsByMatchIds: vi.fn().mockRejectedValue(new Error('mmr lookup timeout')),
+      upsertMmrEvents: vi.fn(),
+    }));
+
+    const { handleMcpJsonRpcRequest } = await import('@/server/mcp/server');
+    const res = await handleMcpJsonRpcRequest({
+      jsonrpc: '2.0',
+      id: 'insights-mmr-fail',
+      method: 'tools/call',
+      params: {
+        name: 'valorant_player_insights',
+        arguments: {
+          region: 'br',
+          name: 'AstraPlayer',
+          tag: 'BR1',
+          sync: 'cache_only',
+        },
+      },
+    });
+
+    expect(res.kind).toBe('response');
+    if (res.kind === 'response') {
+      const result = (res.body as RpcBody).result as {
+        isError: boolean;
+        structuredContent: {
+          meta: { syncStatus: string; stale: boolean; staleReason: string | null };
+        };
+      };
+      expect(result.isError).toBe(false);
+      expect(result.structuredContent.meta.syncStatus).toBe('stale');
+      expect(result.structuredContent.meta.stale).toBe(true);
+      expect(result.structuredContent.meta.staleReason).toContain(
+        'Falha ao ler histórico salvo no banco',
+      );
     }
   });
 });

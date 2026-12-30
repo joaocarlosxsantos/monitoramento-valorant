@@ -14,6 +14,7 @@ import { getMatchDetailForMcp } from '@/services/match-detail.service';
 import {
   getMcpMatchHistory,
   getMcpPlayerAnalytics,
+  getMcpPlayerInsights,
   getMcpPlayerOverview,
   getPlayerWeeklyReport,
 } from '@/services/player-dashboard.service';
@@ -23,21 +24,22 @@ import {
 } from '@/services/rate-limit.service';
 
 export const MCP_PROTOCOL_VERSION = '2025-03-26';
-export const MCP_SERVER_INFO = { name: 'valpulse-mcp', version: '1.1.0' };
+export const MCP_SERVER_INFO = { name: 'valpulse-mcp', version: '1.2.0' };
 export const MCP_CAPABILITIES = {
   tools: { listChanged: false },
 };
 
 const MCP_INSTRUCTIONS =
-  'Servidor MCP somente leitura do ValPulse para monitoramento de contas públicas de Valorant (5 ferramentas valorant_*). ' +
-  'Use valorant_weekly_report para o resumo semanal (7d completos + hoje parcial + comparativo 7d vs 7d); ' +
+  'Servidor MCP somente leitura do ValPulse para monitoramento de contas públicas de Valorant (6 ferramentas valorant_*). ' +
+  'Use valorant_weekly_report para o resumo semanal (7d completos + hoje parcial + comparativo 7d vs 7d + drivers da semana); ' +
   'valorant_player_overview para elo/pico, Resumo de Hoje, timeline 7d, KPIs gerais e evolução RR; ' +
   'valorant_player_analytics para agentes, mapas (com melhor agente por mapa), recordes pessoais, duos/trios/squads, horários/dias e estatísticas por round/armas; ' +
+  'valorant_player_insights para diagnósticos acionáveis determinísticos (fadiga de sessão/tilt, plano de pool com RR real, diagnóstico de estilo por função, consistência/jogos apertados e fatores da semana); ' +
   'valorant_match_history para listar/filtrar até 100 partidas com matchId; e ' +
   'valorant_match_detail para detalhe completo de uma partida já sincronizada (10 jogadores, dano, economia, FB/FD, KAST%, clutches e timeline round a round). ' +
   'Obtenha o matchId via valorant_match_history, valorant_weekly_report ou valorant_player_analytics antes de chamar valorant_match_detail, ' +
   'e informe name + tag em valorant_match_detail para receber a visão separada em player, teammates (com inSameParty) e opponents. ' +
-  'Em chamadas encadeadas de perfil/analytics/histórico na mesma conversa, passe sync: "cache_only" a partir da 2ª chamada para economizar cota externa.';
+  'Em chamadas encadeadas de perfil/analytics/insights/histórico na mesma conversa, passe sync: "cache_only" a partir da 2ª chamada para economizar cota externa.';
 
 const SECRET_KEYS = new Set([
   'apiKey',
@@ -150,6 +152,20 @@ const AnalyticsSectionSchema = z.enum(
   {
     error:
       'Seção inválida. Use: agents, maps, records, party_stats, time_performance ou round_stats.',
+  },
+);
+
+const InsightsSectionSchema = z.enum(
+  [
+    'session_fatigue',
+    'pool_plan',
+    'playstyle_diagnosis',
+    'consistency_impact',
+    'recent_drivers',
+  ],
+  {
+    error:
+      'Seção inválida. Use: session_fatigue, pool_plan, playstyle_diagnosis, consistency_impact ou recent_drivers.',
   },
 );
 
@@ -300,6 +316,53 @@ const playerAnalyticsSchemaForJson = z.object({
   sync: SyncModeSchema.optional()
     .default('auto')
     .describe('auto: atualiza quando stale; cache_only: lê apenas banco/cache sem consumir cota externa.'),
+});
+
+const DEFAULT_INSIGHTS_SECTIONS: Array<z.infer<typeof InsightsSectionSchema>> = [
+  'session_fatigue',
+  'pool_plan',
+  'playstyle_diagnosis',
+  'consistency_impact',
+  'recent_drivers',
+];
+
+const playerInsightsArgsSchema = z
+  .object({
+    region: NormalizedRegionSchema,
+    name: RiotNameSchema,
+    tag: RiotTagSchema,
+    timezone: TimezoneSchema.optional().default('America/Sao_Paulo'),
+    sections: z
+      .array(InsightsSectionSchema)
+      .min(1, 'Informe ao menos 1 seção em sections.')
+      .max(5, 'Informe no máximo 5 seções em sections.')
+      .optional()
+      .default(DEFAULT_INSIGHTS_SECTIONS),
+    sync: SyncModeSchema.optional().default('auto'),
+  })
+  .strict();
+
+const playerInsightsSchemaForJson = z.object({
+  region: RegionSchema.describe('Região da conta Valorant (br, na, eu, ap, kr ou latam).'),
+  name: RiotNameSchema.describe('Nome do Riot ID antes de # (3 a 16 caracteres).'),
+  tag: RiotTagSchema.describe('Tag do Riot ID após # (3 a 5 caracteres alfanuméricos, como texto).'),
+  timezone: TimezoneSchema.optional()
+    .default('America/Sao_Paulo')
+    .describe('Fuso horário IANA para janela recente e horários (padrão: America/Sao_Paulo).'),
+  sections: z
+    .array(InsightsSectionSchema)
+    .min(1)
+    .max(5)
+    .optional()
+    .default(DEFAULT_INSIGHTS_SECTIONS)
+    .describe(
+      'Seções de insights desejadas (session_fatigue, pool_plan, playstyle_diagnosis, consistency_impact, recent_drivers). Se omitido, retorna todas as 5.',
+    ),
+  sync: SyncModeSchema.optional()
+    .default('auto')
+    .describe(
+      'auto: atualiza quando stale; cache_only: lê apenas banco/cache sem consumir cota externa.',
+    ),
 });
 
 const matchHistoryArgsSchema = z.object({
@@ -537,6 +600,31 @@ const TOOLS = [
         tag: args.tag,
         timezone: args.timezone,
         agentsWindowSize: args.agentsWindowSize,
+        sections: args.sections,
+        syncMode: args.sync,
+        clientIp: context.clientIp,
+        now: context.now,
+      });
+    },
+  }),
+  defineTool({
+    name: 'valorant_player_insights',
+    description:
+      'Retorna insights acionáveis determinísticos de uma conta pública de Valorant: ' +
+      'fadiga de sessão e fila no tilt (session_fatigue), plano de pool de mapas e agentes com saldo real de RR (pool_plan), ' +
+      'perfil de estilo e diagnóstico do coach calibrado por função (playstyle_diagnosis), ' +
+      'consistência de ACS, vitórias vs derrotas e jogos apertados (consistency_impact) e fatores que moveram o RR na semana (recent_drivers). ' +
+      'Use sections para pedir apenas os blocos necessários e sync: "cache_only" em chamadas encadeadas.',
+    quotaCategory: 'profile',
+    argsSchema: playerInsightsArgsSchema,
+    inputSchemaSource: playerInsightsSchemaForJson,
+    annotations: READ_ONLY_ANNOTATIONS,
+    run: async (args, context) => {
+      return getMcpPlayerInsights({
+        region: args.region,
+        name: args.name,
+        tag: args.tag,
+        timezone: args.timezone,
         sections: args.sections,
         syncMode: args.sync,
         clientIp: context.clientIp,

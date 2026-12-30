@@ -1,5 +1,6 @@
 import { buildMatchHistoryItems } from './aggregations';
 import { computeCombatMetrics, isRemakeMatch } from './metrics';
+import { computeRecentDriversSummary } from './player-insights';
 import { buildRankSummary } from './ranks';
 import { buildRoundStatsSummary } from './round-stats';
 import { computeDailyRrTimeline } from './rr-timeline';
@@ -10,6 +11,7 @@ import type {
   MatchPlayerRecord,
   MmrEvent,
   MmrSnapshot,
+  RecentDriversSummary,
   Region,
 } from './types';
 
@@ -146,6 +148,7 @@ export interface WeeklyReportOutput {
       kastPct: ComparisonMetric;
     };
   };
+  drivers?: RecentDriversSummary;
 }
 
 export interface BuildWeeklyReportInput {
@@ -529,5 +532,11 @@ export function buildWeeklyReport(input: BuildWeeklyReportInput): WeeklyReportOu
         }),
       },
     },
+    drivers: computeRecentDriversSummary({
+      matches: competitiveMatches,
+      mmrEvents: uniqueEvents,
+      timezone,
+      now,
+    }),
   };
 }

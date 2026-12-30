@@ -108,7 +108,12 @@ function mapStatsRowToRecord(
   row: MatchPlayerStatsRow,
   region: Region,
   platform: Platform,
+  durationMs = 0,
 ): MatchPlayerRecord {
+  const safeDurationMs =
+    typeof durationMs === 'number' && Number.isFinite(durationMs) && durationMs > 0
+      ? Math.trunc(durationMs)
+      : 0;
   return {
     matchId: row.matchId,
     puuid: row.puuid,
@@ -120,7 +125,7 @@ function mapStatsRowToRecord(
     mapId: null,
     mapName: row.mapName,
     startedAt: row.playedAt.toISOString(),
-    durationMs: 0,
+    durationMs: safeDurationMs,
     roundsPlayed: row.roundsPlayed,
     teamRedRounds: row.team === 'Red' ? row.roundsWon : row.roundsLost,
     teamBlueRounds: row.team === 'Blue' ? row.roundsWon : row.roundsLost,
@@ -278,12 +283,18 @@ export async function getMatchPlayerStatsSince(input: {
         );
 
   const rows = await db
-    .select()
+    .select({
+      stats: matchPlayerStats,
+      durationMs: matches.durationMs,
+    })
     .from(matchPlayerStats)
+    .leftJoin(matches, eq(matchPlayerStats.matchId, matches.matchId))
     .where(condition)
     .orderBy(desc(matchPlayerStats.playedAt));
 
-  return rows.map((row) => mapStatsRowToRecord(row, input.region, input.platform));
+  return rows.map((row) =>
+    mapStatsRowToRecord(row.stats, input.region, input.platform, row.durationMs ?? 0),
+  );
 }
 
 export async function getCompetitiveMatchesWithPartyData(input: {
@@ -321,8 +332,12 @@ export async function getCompetitiveMatchesForAnalytics(input: {
   if (!db) return [];
 
   const rows = await db
-    .select()
+    .select({
+      stats: matchPlayerStats,
+      durationMs: matches.durationMs,
+    })
     .from(matchPlayerStats)
+    .leftJoin(matches, eq(matchPlayerStats.matchId, matches.matchId))
     .where(
       and(
         eq(matchPlayerStats.puuid, input.puuid),
@@ -332,7 +347,9 @@ export async function getCompetitiveMatchesForAnalytics(input: {
     .orderBy(desc(matchPlayerStats.playedAt))
     .limit(input.limit ?? 200);
 
-  return rows.map((row) => mapStatsRowToRecord(row, input.region, input.platform));
+  return rows.map((row) =>
+    mapStatsRowToRecord(row.stats, input.region, input.platform, row.durationMs ?? 0),
+  );
 }
 
 export async function getOldestCompetitiveMatchPlayedAt(puuid: string): Promise<Date | null> {

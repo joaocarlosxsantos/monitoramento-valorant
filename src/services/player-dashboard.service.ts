@@ -30,6 +30,7 @@ import {
 } from '@/domain/map-agent-records';
 import { computeCombatMetrics, computeStreak, isRemakeMatch } from '@/domain/metrics';
 import { aggregatePartyStats } from '@/domain/party-stats';
+import { buildPlayerInsightsSummary } from '@/domain/player-insights';
 import { buildRankSummary } from '@/domain/ranks';
 import { buildRoundStatsSummary } from '@/domain/round-stats';
 import { computeDailyRrTimeline } from '@/domain/rr-timeline';
@@ -46,6 +47,7 @@ import type {
   AccountProfile,
   AgentPerformance,
   BestAgentOnMap,
+  ConsistencyImpactInsight,
   DataSource,
   MapPerformance,
   MatchHistoryItem,
@@ -57,12 +59,16 @@ import type {
   PersonalRecordsSummary,
   Platform,
   PlayerDashboardResponse,
+  PlaystyleDiagnosisInsight,
+  PoolPlanInsight,
   QueueFilter,
   RankSummary,
+  RecentDriversSummary,
   Region,
   RoundStatsSummary,
   RrDailyTimeline,
   RrHistoryPoint,
+  SessionFatigueInsight,
   SyncStatus,
   TimePerformanceSummary,
   TodaySummary,
@@ -139,29 +145,38 @@ async function loadMissingMmrEventsForMatches(
   matchGroups: Array<MatchPlayerRecord[] | null | undefined>,
   existingEvents: MmrEvent[],
   source: string,
-): Promise<MmrEvent[]> {
+  analyticsMatches?: MatchPlayerRecord[] | null,
+): Promise<{ events: MmrEvent[]; failed: boolean }> {
   const knownMatchIds = new Set(existingEvents.map((ev) => ev.matchId));
   const missingIds = new Set<string>();
   for (const group of matchGroups) {
     if (!group) continue;
     for (const match of group) {
-      // Only short matches (<= 5 rounds) depend on rrDelta to distinguish remakes from surrenders.
+      // Short matches (<= 5 rounds) depend on rrDelta to distinguish remakes from surrenders.
       if (match.roundsPlayed <= 5 && !knownMatchIds.has(match.matchId)) {
         missingIds.add(match.matchId);
       }
     }
   }
-  if (missingIds.size === 0) return [];
+  // Also load missing MMR events for analytics matches so insights can compute real RR coverage.
+  if (analyticsMatches) {
+    for (const match of analyticsMatches) {
+      if (!knownMatchIds.has(match.matchId)) {
+        missingIds.add(match.matchId);
+      }
+    }
+  }
+  if (missingIds.size === 0) return { events: [], failed: false };
 
   try {
     const rows = await getMmrEventsByMatchIds(puuid, Array.from(missingIds));
-    return Array.isArray(rows) ? rows : [];
+    return { events: Array.isArray(rows) ? rows : [], failed: false };
   } catch (err) {
     logEvent('warn', 'db_read_match_mmr_events_failed', {
       source,
       ...extractSafeDbErrorMeta(err),
     });
-    return [];
+    return { events: [], failed: true };
   }
 }
 
@@ -399,6 +414,12 @@ function assembleDashboardDto(input: {
     analyticsSource,
     mergedMmrEvents,
   );
+  const insights = buildPlayerInsightsSummary({
+    matches: analyticsSource,
+    mmrEvents: mergedMmrEvents,
+    timezone: input.timezone,
+    now,
+  });
   const recentMatches = buildMatchHistoryItems(windowedMatches, mergedMmrEvents, input.timezone, now);
   const hasMore =
     input.limit < MAX_MATCHES_LIMIT &&
@@ -435,6 +456,7 @@ function assembleDashboardDto(input: {
     partyStats,
     timePerformance,
     roundStats,
+    insights,
     recentMatches,
     matchesPagination: {
       limit: input.limit,
@@ -529,11 +551,12 @@ export async function getPlayerDashboard(input: {
       }),
     ]);
 
-    const dbAnalyzedMmrEvents = await loadMissingMmrEventsForMatches(
+    const { events: dbAnalyzedMmrEvents } = await loadMissingMmrEventsForMatches(
       dbAccount.puuid,
       [dbMatches, dbTodayMatches, dbPartyMatches, dbAnalyticsMatches],
       mergeMmrEvents(dbEvents, dbTimelineEvents),
       'dashboard',
+      dbAnalyticsMatches,
     );
 
     const lastSyncedMs = dbAccount.lastSyncedAt ? dbAccount.lastSyncedAt.getTime() : 0;
@@ -814,12 +837,15 @@ export async function forceSyncPlayerDashboard(input: {
     const analyticsMatches =
       dbAnalyticsMatches && dbAnalyticsMatches.length > 0 ? dbAnalyticsMatches : undefined;
     const analyzedMmrEvents = dbAccount
-      ? await loadMissingMmrEventsForMatches(
-          synced.account.puuid,
-          [effectiveMatches, dbTodayMatches, partyMatches, analyticsMatches],
-          mergeMmrEvents(effectiveEvents, timelineMmrEvents),
-          'force_sync',
-        )
+      ? (
+          await loadMissingMmrEventsForMatches(
+            synced.account.puuid,
+            [effectiveMatches, dbTodayMatches, partyMatches, analyticsMatches],
+            mergeMmrEvents(effectiveEvents, timelineMmrEvents),
+            'force_sync',
+            analyticsMatches,
+          )
+        ).events
       : [];
 
     memoryDashboardCache.set(memKey, {
@@ -931,11 +957,12 @@ export async function forceSyncPlayerDashboard(input: {
         }),
       ]);
 
-      const dbAnalyzedMmrEvents = await loadMissingMmrEventsForMatches(
+      const { events: dbAnalyzedMmrEvents } = await loadMissingMmrEventsForMatches(
         dbAccount.puuid,
         [dbMatches, dbTodayMatches, dbPartyMatches, dbAnalyticsMatches],
         mergeMmrEvents(dbEvents, dbTimelineEvents),
         'force_sync_fallback',
+        dbAnalyticsMatches,
       );
 
       return {
@@ -1057,14 +1084,18 @@ async function readDbWeeklyWindow(
       return null;
     }),
   ]);
-  const extraMatchEvents = await loadMissingMmrEventsForMatches(
+  const extraMatchEventsResult = await loadMissingMmrEventsForMatches(
     account.puuid,
     [matches],
     mmrEvents,
     'mcp_weekly_report',
+    matches,
   );
+  if (extraMatchEventsResult.failed) {
+    dbReadFailed = true;
+  }
   return {
-    mmrEvents: mergeMmrEvents(mmrEvents, extraMatchEvents),
+    mmrEvents: mergeMmrEvents(mmrEvents, extraMatchEventsResult.events),
     matches,
     oldestMatchPlayedAt,
     dbReadFailed,
@@ -1686,12 +1717,17 @@ async function loadDbDashboardSnapshot(input: {
       }),
     ]);
 
-  const dbAnalyzedMmrEvents = await loadMissingMmrEventsForMatches(
+  const analyzedMmrResult = await loadMissingMmrEventsForMatches(
     dbAccount.puuid,
     [dbMatches, dbTodayMatches, dbPartyMatches, dbAnalyticsMatches],
     mergeMmrEvents(dbEvents, dbTimelineEvents),
     source,
+    dbAnalyticsMatches,
   );
+  if (analyzedMmrResult.failed) {
+    dbReadFailed = true;
+  }
+  const dbAnalyzedMmrEvents = analyzedMmrResult.events;
 
   return {
     dbEvents,
@@ -2183,6 +2219,80 @@ export async function getMcpPlayerAnalytics(input: {
   }
   if (wanted.has('round_stats')) {
     out.roundStats = dto.roundStats;
+  }
+
+  return out;
+}
+
+export type McpInsightsSection =
+  | 'session_fatigue'
+  | 'pool_plan'
+  | 'playstyle_diagnosis'
+  | 'consistency_impact'
+  | 'recent_drivers';
+
+export interface McpPlayerInsightsOutput {
+  meta: McpDashboardMeta;
+  account: {
+    riotId: string;
+    name: string;
+    tag: string;
+    region: Region;
+  };
+  sessionFatigue?: SessionFatigueInsight;
+  poolPlan?: PoolPlanInsight;
+  playstyleDiagnosis?: PlaystyleDiagnosisInsight;
+  consistencyImpact?: ConsistencyImpactInsight;
+  recentDrivers?: RecentDriversSummary;
+}
+
+export async function getMcpPlayerInsights(input: {
+  region: Region;
+  name: string;
+  tag: string;
+  timezone: string;
+  sections: McpInsightsSection[];
+  syncMode: McpSyncMode;
+  clientIp?: string;
+  now?: Date;
+}): Promise<McpPlayerInsightsOutput> {
+  const dto = await getPlayerDashboardForMcp({
+    region: input.region,
+    name: input.name,
+    tag: input.tag,
+    timezone: input.timezone,
+    queue: 'competitive',
+    limit: 20,
+    syncMode: input.syncMode,
+    clientIp: input.clientIp,
+    now: input.now,
+  });
+
+  const wanted = new Set<McpInsightsSection>(input.sections);
+  const out: McpPlayerInsightsOutput = {
+    meta: buildMcpDashboardMeta(dto),
+    account: {
+      riotId: `${dto.account.gameName}#${dto.account.tagLine}`,
+      name: dto.account.gameName,
+      tag: dto.account.tagLine,
+      region: dto.account.region,
+    },
+  };
+
+  if (wanted.has('session_fatigue')) {
+    out.sessionFatigue = dto.insights.sessionFatigue;
+  }
+  if (wanted.has('pool_plan')) {
+    out.poolPlan = dto.insights.poolPlan;
+  }
+  if (wanted.has('playstyle_diagnosis')) {
+    out.playstyleDiagnosis = dto.insights.playstyleDiagnosis;
+  }
+  if (wanted.has('consistency_impact')) {
+    out.consistencyImpact = dto.insights.consistencyImpact;
+  }
+  if (wanted.has('recent_drivers')) {
+    out.recentDrivers = dto.insights.recentDrivers;
   }
 
   return out;
