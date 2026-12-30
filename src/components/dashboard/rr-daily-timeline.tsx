@@ -1,8 +1,8 @@
 'use client';
 
-import { CalendarDays } from 'lucide-react';
+import { ArrowDownRight, ArrowUpRight, CalendarDays, Sparkles } from 'lucide-react';
 import { KiboBadge, KiboCard } from '@/components/ui/kibo-primitives';
-import type { RrDailyTimeline } from '@/domain/types';
+import type { RecentDriversSummary, RrDailyTimeline } from '@/domain/types';
 import {
   cn,
   formatLocalDatePtBr,
@@ -17,7 +17,13 @@ function getRrToneClass(value: number | null): string {
   return 'text-slate-200';
 }
 
-export function RrDailyTimelineCard({ timeline }: { timeline: RrDailyTimeline }) {
+export function RrDailyTimelineCard({
+  timeline,
+  recentDrivers,
+}: {
+  timeline: RrDailyTimeline;
+  recentDrivers?: RecentDriversSummary;
+}) {
   return (
     <KiboCard className="overflow-hidden border-white/[0.08] p-4 sm:p-5">
       <div className="space-y-3.5">
@@ -149,6 +155,72 @@ export function RrDailyTimelineCard({ timeline }: { timeline: RrDailyTimeline })
             );
           })()}
         </div>
+
+        {recentDrivers && (
+          <div className="space-y-2 border-t border-white/[0.07] pt-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex min-w-0 items-center gap-1.5">
+                <Sparkles className="h-3.5 w-3.5 shrink-0 text-[#FF4655]" aria-hidden="true" />
+                <h4 className="text-[11px] font-bold uppercase tracking-wider text-slate-300">
+                  O que moveu seus últimos 7 dias
+                </h4>
+              </div>
+              <span className="font-mono text-[11px] text-slate-400 tabular-nums">
+                {recentDrivers.windowLabel}
+              </span>
+            </div>
+
+            {recentDrivers.matchesCount < 3 ? (
+              <p className="text-xs text-slate-400">
+                Poucas partidas nos últimos 7 dias para identificar fatores consistentes.
+              </p>
+            ) : recentDrivers.positiveDrivers.length === 0 &&
+              recentDrivers.negativeDrivers.length === 0 ? (
+              <p className="text-xs text-slate-400">
+                Sem desvios marcantes nos últimos 7 dias — rendimento dentro do seu padrão.
+              </p>
+            ) : (
+              <div className="flex flex-wrap gap-2">
+                {recentDrivers.positiveDrivers.map((driver, idx) => (
+                  <span
+                    key={`pos-${driver.category}-${idx}`}
+                    className="inline-flex max-w-full items-start gap-1.5 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1.5 text-xs leading-snug text-emerald-200"
+                  >
+                    <ArrowUpRight
+                      className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-400"
+                      aria-hidden="true"
+                    />
+                    <span className="min-w-0 break-words">{driver.summaryPtBr}</span>
+                  </span>
+                ))}
+
+                {recentDrivers.negativeDrivers.map((driver, idx) => {
+                  const isAmber = driver.category === 'combat' && (driver.impactRr === null || driver.impactRr >= 0);
+                  return (
+                    <span
+                      key={`neg-${driver.category}-${idx}`}
+                      className={cn(
+                        'inline-flex max-w-full items-start gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs leading-snug',
+                        isAmber
+                          ? 'border-amber-500/35 bg-amber-500/10 text-amber-200'
+                          : 'border-[#FF4655]/35 bg-[#FF4655]/12 text-[#FFB4BC]',
+                      )}
+                    >
+                      <ArrowDownRight
+                        className={cn(
+                          'mt-0.5 h-3.5 w-3.5 shrink-0',
+                          isAmber ? 'text-amber-400' : 'text-[#FF7B86]',
+                        )}
+                        aria-hidden="true"
+                      />
+                      <span className="min-w-0 break-words">{driver.summaryPtBr}</span>
+                    </span>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
       </div>
     </KiboCard>
   );
